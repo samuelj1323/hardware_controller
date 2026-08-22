@@ -17,6 +17,7 @@ struct AppModelTests {
     let originalEnvelope = model.envelope
 
     model.setAction(.keyboardShortcut, for: .left)
+    await model.drainPendingIntents()
     try await waitUntil {
       model.lastError != nil
     }
@@ -57,6 +58,7 @@ struct AppModelTests {
     model.setAction(.keyboardShortcut, for: .left)
     model.setInteractionMode(.toggle, for: .left)
     model.setShortcut(shortcut, for: .left)
+    await model.drainPendingIntents()
     try await waitUntil {
       let binding = model.binding(for: .left)
       return binding.action.shortcut == shortcut
@@ -82,6 +84,7 @@ struct AppModelTests {
       .suggestedControlActivation,
       for: .center
     )
+    await model.drainPendingIntents()
     try await waitUntil {
       model.binding(for: .center).activationShortcut
         == .suggestedControlActivation

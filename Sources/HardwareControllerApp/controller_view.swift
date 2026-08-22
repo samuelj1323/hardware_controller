@@ -127,8 +127,6 @@ struct ControllerView: View {
             }
           }
 
-          DictationSetupView(model: model)
-
           footer
         }
         .padding(26)
@@ -712,53 +710,87 @@ private struct LegacyShortcutCard: View {
 
 private struct TranscriptionStatusView: View {
   let model: AppModel
+  @State private var dictationSample = ""
 
   private var snapshot: TranscriptionSnapshot {
     model.transcriptionSnapshot
   }
 
   var body: some View {
-    HStack(alignment: .top, spacing: 14) {
-      Image(systemName: snapshot.phase.systemImage)
-        .font(.system(size: 22, weight: .semibold))
-        .foregroundStyle(snapshot.phase.color)
-        .frame(width: 42, height: 42)
-        .background(
-          snapshot.phase.color.opacity(0.12),
-          in: RoundedRectangle(cornerRadius: 11)
-        )
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(alignment: .top, spacing: 14) {
+        Image(systemName: snapshot.phase.systemImage)
+          .font(.system(size: 22, weight: .semibold))
+          .foregroundStyle(snapshot.phase.color)
+          .frame(width: 42, height: 42)
+          .background(
+            snapshot.phase.color.opacity(0.12),
+            in: RoundedRectangle(cornerRadius: 11)
+          )
 
-      VStack(alignment: .leading, spacing: 5) {
-        HStack(spacing: 8) {
-          Text(snapshot.phase.displayTitle)
-            .font(.subheadline.weight(.semibold))
-          if let target = snapshot.targetApplicationName,
-            snapshot.phase != .idle
-          {
-            Text("→ \(target)")
-              .font(.caption)
-              .foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 5) {
+          HStack(spacing: 8) {
+            Text(snapshot.phase.displayTitle)
+              .font(.subheadline.weight(.semibold))
+            if let target = snapshot.targetApplicationName,
+              snapshot.phase != .idle
+            {
+              Text("→ \(target)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
           }
+
+          Text(statusDetail)
+            .font(.caption)
+            .foregroundStyle(
+              snapshot.phase == .failed
+                ? StudioDesign.warning
+                : .secondary
+            )
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
         }
 
-        Text(statusDetail)
-          .font(.caption)
-          .foregroundStyle(
-            snapshot.phase == .failed
-              ? StudioDesign.warning
-              : .secondary
-          )
-          .textSelection(.enabled)
-          .fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 12)
+
+        if snapshot.hasRecoverableTranscript {
+          Button("Copy Text") {
+            model.copyRecoverableTranscript()
+          }
+          .buttonStyle(.bordered)
+        }
       }
 
-      Spacer(minLength: 12)
-
-      if snapshot.hasRecoverableTranscript {
-        Button("Copy Text") {
-          model.copyRecoverableTranscript()
+      // The focusable target lives with the live status so dictation
+      // inserts here naturally; the app otherwise inserts into whatever
+      // external field holds focus. Once a transcript completes it settles
+      // into a read-only display; tapping it returns to an editable field.
+      if model.hasLocalDictationAction {
+        if snapshot.phase == .completed, !dictationSample.isEmpty {
+          Text(dictationSample)
+            .font(.body)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(
+              .quaternary.opacity(0.4),
+              in: RoundedRectangle(
+                cornerRadius: 6,
+                style: .continuous
+              )
+            )
+            .textSelection(.enabled)
+            .accessibilityLabel("Dictation test result")
+            .onTapGesture { dictationSample = "" }
+        } else {
+          TextField(
+            "Focus here, then hold the Local Dictation control while you speak",
+            text: $dictationSample
+          )
+          .textFieldStyle(.roundedBorder)
+          .accessibilityLabel("Dictation test field")
         }
-        .buttonStyle(.bordered)
       }
     }
     .padding(15)
@@ -904,143 +936,6 @@ private struct LocalAITranscriptionStatusView: View {
     case .modelDigestChanged:
       "The selected Ollama model changed. Approve it again in Settings."
     }
-  }
-}
-
-private struct DictationSetupView: View {
-  let model: AppModel
-  @State private var dictationSample = ""
-
-  var body: some View {
-    VStack(spacing: 14) {
-      HStack(spacing: 0) {
-        setupItem(
-          icon: "waveform",
-          title: "Local transcription",
-          detail: dictationSetupDetail
-        ) {
-          StatusPill(
-            title: dictationSetupStatus.title,
-            systemImage: dictationSetupStatus.systemImage,
-            color: dictationSetupStatus.color
-          )
-        }
-      }
-
-      Divider()
-
-      HStack(spacing: 12) {
-        Image(systemName: "text.cursor")
-          .font(.system(size: 16, weight: .semibold))
-          .foregroundStyle(StudioDesign.activeBlue)
-          .frame(width: 34, height: 34)
-          .background(
-            StudioDesign.activeBlue.opacity(0.10),
-            in: RoundedRectangle(cornerRadius: 9)
-          )
-
-        VStack(alignment: .leading, spacing: 2) {
-          Text("Dictation test")
-            .font(
-              .system(
-                .subheadline,
-                design: .default,
-                weight: .semibold
-              )
-            )
-          Text(
-            "Click the field, hold the Local Dictation control while speaking, then release it."
-          )
-          .font(.caption)
-          .foregroundStyle(.secondary)
-        }
-
-        TextField(
-          "Your dictated text appears here",
-          text: $dictationSample
-        )
-        .textFieldStyle(.roundedBorder)
-        .frame(minWidth: 230)
-        .accessibilityLabel("Dictation test field")
-      }
-    }
-    .padding(16)
-    .studioCard()
-  }
-
-  private var dictationSetupDetail: String {
-    guard model.hasLocalDictationAction else {
-      return "Choose Local Dictation on a control to enable it."
-    }
-    guard model.canExecuteDictation else {
-      return "Complete the permission cards above, then test it below."
-    }
-    if let failure = model.transcriptionPreparationFailure {
-      return failure.recoveryMessage
-    }
-    if model.transcriptionPrepared {
-      return "On-device recognition is ready; no macOS Dictation shortcut is used."
-    }
-    return "Preparing the on-device speech model…"
-  }
-
-  private var dictationSetupStatus: (title: String, systemImage: String, color: Color) {
-    guard model.hasLocalDictationAction, model.canExecuteDictation else {
-      return (
-        "Setup needed",
-        "exclamationmark.triangle.fill",
-        StudioDesign.warning
-      )
-    }
-    if model.transcriptionPreparationFailure != nil {
-      return (
-        "Unavailable",
-        "exclamationmark.triangle.fill",
-        StudioDesign.warning
-      )
-    }
-    if model.transcriptionPrepared {
-      return ("Ready", "checkmark.circle.fill", StudioDesign.accent)
-    }
-    return ("Preparing", "clock.fill", StudioDesign.activeBlue)
-  }
-
-  private func setupItem<Accessory: View>(
-    icon: String,
-    title: String,
-    detail: String,
-    @ViewBuilder accessory: () -> Accessory
-  ) -> some View {
-    HStack(spacing: 12) {
-      Image(systemName: icon)
-        .font(.system(size: 17, weight: .semibold))
-        .foregroundStyle(StudioDesign.accent)
-        .frame(width: 34, height: 34)
-        .background(
-          StudioDesign.accent.opacity(0.10),
-          in: RoundedRectangle(cornerRadius: 9)
-        )
-
-      VStack(alignment: .leading, spacing: 2) {
-        Text(title)
-          .font(
-            .system(
-              .subheadline,
-              design: .default,
-              weight: .semibold
-            )
-          )
-        Text(detail)
-          .font(.caption)
-          .foregroundStyle(.secondary)
-          .lineLimit(2)
-      }
-
-      Spacer()
-      accessory()
-    }
-    .frame(maxWidth: .infinity)
-    .padding(.horizontal, 14)
   }
 }
 

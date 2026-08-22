@@ -696,6 +696,16 @@ final class AppModel {
     }
   }
 
+  #if DEBUG
+    /// Awaits the start and user-intent pipeline so tests observe published
+    /// state deterministically instead of racing a wall clock. Not compiled
+    /// into release builds.
+    func drainPendingIntents() async {
+      await startTask?.value
+      await intentTask?.value
+    }
+  #endif
+
   /// Preserves main-actor user-intent order before entering the runtime actor.
   private func enqueueIntent(
     _ operation: @escaping @Sendable () async -> Void
