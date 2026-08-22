@@ -11,6 +11,10 @@ struct ControlEditorView: View {
   var profileID: UUID? = nil
   var configurationID: UUID? = nil
 
+  /// Keeps each row compact by default; fallback and dictation-shortcut fields
+  /// live behind this disclosure since they are rarely changed.
+  @State private var showsAdvanced = false
+
   private var controlID: ControlID {
     control.id
   }
@@ -53,48 +57,35 @@ struct ControlEditorView: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      HStack {
-        VStack(alignment: .leading, spacing: 2) {
-          Text(position)
-            .font(
-              .system(
-                .caption2,
-                design: .monospaced,
-                weight: .bold
-              )
-            )
-            .foregroundStyle(
-              highlighted ? StudioDesign.accent : .secondary
-            )
-          Text("\(control.name) control")
-            .font(
-              .system(
-                .subheadline,
-                design: .default,
-                weight: .semibold
-              )
-            )
-        }
-
-        Spacer()
-
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 12) {
         Image(systemName: binding.action.kind.systemImage)
-          .font(.system(size: 15, weight: .semibold))
+          .font(.system(size: 14, weight: .semibold))
           .foregroundStyle(
             highlighted ? StudioDesign.accent : .secondary
           )
-          .frame(width: 32, height: 32)
+          .frame(width: 30, height: 30)
           .background(
             (highlighted
               ? StudioDesign.accent
               : Color.secondary).opacity(0.10),
-            in: RoundedRectangle(cornerRadius: 9)
+            in: RoundedRectangle(cornerRadius: 8)
           )
-      }
 
-      VStack(alignment: .leading, spacing: 7) {
-        fieldLabel("Action")
+        VStack(alignment: .leading, spacing: 1) {
+          Text(position)
+            .font(
+              .system(.caption2, design: .monospaced, weight: .bold)
+            )
+            .foregroundStyle(
+              highlighted ? StudioDesign.accent : .secondary
+            )
+          Text(control.name)
+            .font(
+              .system(.subheadline, design: .default, weight: .semibold)
+            )
+        }
+        .frame(width: 92, alignment: .leading)
 
         Picker(
           "Action",
@@ -110,13 +101,9 @@ struct ControlEditorView: View {
         }
         .labelsHidden()
         .pickerStyle(.menu)
-        .frame(maxWidth: .infinity, alignment: .leading)
-      }
+        .fixedSize()
 
-      if binding.action.kind.ownsDictationSession {
-        VStack(alignment: .leading, spacing: 7) {
-          fieldLabel("Behavior")
-
+        if binding.action.kind.ownsDictationSession {
           Picker(
             "Behavior",
             selection: Binding(
@@ -129,80 +116,15 @@ struct ControlEditorView: View {
           }
           .labelsHidden()
           .pickerStyle(.segmented)
-        }
-      }
-
-      if let shortcut = binding.action.shortcut,
-        binding.action.kind != .noAction
-      {
-        VStack(alignment: .leading, spacing: 7) {
-          fieldLabel(
-            binding.action.kind.ownsDictationSession
-              ? "Dictation shortcut"
-              : "Shortcut"
-          )
-
+          .fixedSize()
+        } else if binding.action.kind == .keyboardShortcut,
+          let shortcut = binding.action.shortcut
+        {
           ShortcutRecorderButton(
             shortcut: shortcut,
             onChange: { setShortcut($0) }
           )
-        }
-      }
 
-      if binding.action.kind != .noAction {
-        VStack(alignment: .leading, spacing: 7) {
-          fieldLabel("Keyboard fallback")
-
-          if let shortcut = binding.activationShortcut {
-            HStack(spacing: 8) {
-              ShortcutRecorderButton(
-                shortcut: shortcut,
-                onChange: { setActivationShortcut($0) }
-              )
-
-              Button("Clear") {
-                setActivationShortcut(nil)
-              }
-              .buttonStyle(.borderless)
-            }
-          } else {
-            Button("Use suggested ⌃⇧⌘D") {
-              setActivationShortcut(.suggestedControlActivation)
-            }
-            .buttonStyle(.link)
-          }
-
-          Text(keyboardFallbackStatusText)
-            .font(.caption2)
-            .foregroundStyle(
-              keyboardFallbackFailure == nil
-                ? Color.secondary : StudioDesign.warning
-            )
-            .fixedSize(horizontal: false, vertical: true)
-        }
-      }
-
-      Spacer(minLength: 0)
-
-      HStack(alignment: .bottom) {
-        if binding.action.kind.ownsDictationSession {
-          Text(
-            binding.interactionMode == .momentary
-              ? "Begins on press · ends on release"
-              : "Press once to begin · again to end"
-          )
-          .font(.caption2)
-          .foregroundStyle(.secondary)
-          .lineLimit(2)
-        } else if binding.action.kind == .keyboardShortcut {
-          Text("Runs once per press")
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-        }
-
-        Spacer()
-
-        if binding.action.kind == .keyboardShortcut {
           Button {
             model.testBinding(controlID)
           } label: {
@@ -213,21 +135,93 @@ struct ControlEditorView: View {
           .disabled(
             !allowsTesting || !model.canExecuteKeyboardShortcuts
           )
-        } else if binding.action.kind.ownsDictationSession {
-          Text("Test with the control below")
-            .font(.caption2)
-            .foregroundStyle(
-              model.canExecuteDictation
-                ? StudioDesign.accent
-                : StudioDesign.warning
+        }
+
+        Spacer(minLength: 8)
+
+        if binding.action.kind != .noAction {
+          Button {
+            withAnimation(.easeInOut(duration: 0.15)) {
+              showsAdvanced.toggle()
+            }
+          } label: {
+            Image(
+              systemName: showsAdvanced ? "chevron.up" : "chevron.down"
             )
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(
+              keyboardFallbackFailure == nil
+                ? Color.secondary : StudioDesign.warning
+            )
+          }
+          .buttonStyle(.borderless)
+          .help("Advanced options")
         }
       }
-      .frame(minHeight: 22)
+
+      if showsAdvanced && binding.action.kind != .noAction {
+        advancedSection
+      }
     }
-    .padding(16)
-    .frame(maxWidth: .infinity, minHeight: 330, alignment: .top)
-    .studioCard(highlighted: highlighted)
+    .padding(.horizontal, 16)
+    .padding(.vertical, 12)
+  }
+
+  /// Rarely-changed fields: the dictation shortcut and the disconnect-safe
+  /// keyboard fallback, shown only when the row is expanded.
+  private var advancedSection: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      if binding.action.kind.ownsDictationSession,
+        let shortcut = binding.action.shortcut
+      {
+        advancedField("Dictation shortcut") {
+          ShortcutRecorderButton(
+            shortcut: shortcut,
+            onChange: { setShortcut($0) }
+          )
+        }
+      }
+
+      advancedField("Keyboard fallback") {
+        if let shortcut = binding.activationShortcut {
+          HStack(spacing: 8) {
+            ShortcutRecorderButton(
+              shortcut: shortcut,
+              onChange: { setActivationShortcut($0) }
+            )
+
+            Button("Clear") {
+              setActivationShortcut(nil)
+            }
+            .buttonStyle(.borderless)
+          }
+        } else {
+          Button("Use suggested ⌃⇧⌘D") {
+            setActivationShortcut(.suggestedControlActivation)
+          }
+          .buttonStyle(.link)
+        }
+
+        Text(keyboardFallbackStatusText)
+          .font(.caption2)
+          .foregroundStyle(
+            keyboardFallbackFailure == nil
+              ? Color.secondary : StudioDesign.warning
+          )
+          .fixedSize(horizontal: false, vertical: true)
+      }
+    }
+    .padding(.leading, 42)
+  }
+
+  private func advancedField<Content: View>(
+    _ title: String,
+    @ViewBuilder content: () -> Content
+  ) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      fieldLabel(title)
+      content()
+    }
   }
 
   private func fieldLabel(_ title: String) -> some View {

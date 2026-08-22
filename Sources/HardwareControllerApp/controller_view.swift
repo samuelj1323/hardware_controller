@@ -4,13 +4,13 @@ import HardwareControllerMac
 import SwiftUI
 
 struct ControllerView: View {
-  @Environment(\.colorScheme) private var colorScheme
   let model: AppModel
   let manageProfiles: () -> Void
 
   var body: some View {
     ZStack {
-      background
+      Color(nsColor: .windowBackgroundColor)
+        .ignoresSafeArea()
 
       ScrollView {
         VStack(spacing: 18) {
@@ -24,33 +24,59 @@ struct ControllerView: View {
           }
 
           if let message = model.hardwareInputMessage {
-            HardwareInputCard(
-              message: message,
-              retry: model.retryHardwareInput
-            )
+            NoticeCard(
+              systemImage: "cable.connector.slash",
+              title: "Controller unavailable",
+              detail: message
+            ) {
+              Button("Retry", action: model.retryHardwareInput)
+                .buttonStyle(.borderedProminent)
+            }
           }
 
           if model.requiresInstallation {
-            InstallationCard(model: model)
+            NoticeCard(
+              systemImage: "arrow.down.app.fill",
+              title: "Install before using",
+              detail:
+                "This copy is running from a disk image. Drag Hardware Controller to Applications, quit this copy, eject the disk image, and reopen the installed app."
+            ) {
+              Button("Show Installer", action: model.revealInstaller)
+                .buttonStyle(.borderedProminent)
+            }
           }
 
           if !model.accessibilityTrusted && !model.requiresInstallation {
-            AccessibilityCard(model: model)
+            NoticeCard(
+              systemImage: "hand.raised.fill",
+              title: "Allow focused-app control",
+              detail:
+                "Accessibility lets Hardware Controller insert local text and send your chosen shortcuts. Only the optional Local AI nearby-text setting reads a bounded window from the selected nonsecure field. The app never monitors your keystrokes."
+            ) {
+              Button("Open Settings") {
+                model.requestAccessibility()
+                model.openAccessibilitySettings()
+              }
+              .buttonStyle(.borderedProminent)
+            }
           }
 
           if model.hasDictationAction
             && model.microphonePermission != .authorized
             && !model.requiresInstallation
           {
-            TranscriptionPermissionCard(
+            NoticeCard(
+              systemImage: "mic.fill",
               title: "Allow microphone access",
               detail:
-                "Hardware Controller needs the microphone only while a Local Dictation control is active.",
-              systemImage: "mic.fill",
-              status: model.microphonePermission,
-              request: model.requestMicrophone,
-              openSettings: model.openMicrophoneSettings
-            )
+                "Hardware Controller needs the microphone only while a Local Dictation control is active."
+            ) {
+              PermissionActionButton(
+                status: model.microphonePermission,
+                request: model.requestMicrophone,
+                openSettings: model.openMicrophoneSettings
+              )
+            }
           }
 
           if model.hasDictationAction
@@ -58,20 +84,27 @@ struct ControllerView: View {
             && model.speechRecognitionPermission != .authorized
             && !model.requiresInstallation
           {
-            TranscriptionPermissionCard(
+            NoticeCard(
+              systemImage: "waveform",
               title: "Allow speech recognition",
               detail:
-                "macOS 15–25 requires Speech Recognition access for Apple's on-device recognizer.",
-              systemImage: "waveform",
-              status: model.speechRecognitionPermission,
-              request: model.requestSpeechRecognition,
-              openSettings:
-                model.openSpeechRecognitionSettings
-            )
+                "macOS 15–25 requires Speech Recognition access for Apple's on-device recognizer."
+            ) {
+              PermissionActionButton(
+                status: model.speechRecognitionPermission,
+                request: model.requestSpeechRecognition,
+                openSettings: model.openSpeechRecognitionSettings
+              )
+            }
           }
 
           if model.actionDispatchFailed {
-            ActionDispatchCard()
+            NoticeCard(
+              systemImage: "keyboard.badge.exclamationmark",
+              title: "Action could not start",
+              detail:
+                "The physical press was received, but the configured action could not be dispatched. Check the permission cards and try again."
+            )
           }
 
           if model.connectedDevices.isEmpty {
@@ -103,7 +136,12 @@ struct ControllerView: View {
           }
 
           if model.hasLegacyDictationShortcut {
-            LegacyShortcutCard()
+            NoticeCard(
+              systemImage: "arrow.triangle.2.circlepath",
+              title: "Switch this control to Local Dictation",
+              detail:
+                "A Control–Option keyboard shortcut is still selected. That asks macOS to handle the key command; it does not use Hardware Controller's local transcription. Change the control's Action below to Local Dictation."
+            )
           }
 
           ForEach(
@@ -139,62 +177,10 @@ struct ControllerView: View {
     .tint(StudioDesign.accent)
   }
 
-  private var background: some View {
-    ZStack {
-      Color(nsColor: .windowBackgroundColor)
-
-      RadialGradient(
-        colors: [
-          StudioDesign.accent.opacity(
-            colorScheme == .dark ? 0.10 : 0.07
-          ),
-          .clear,
-        ],
-        center: .topTrailing,
-        startRadius: 30,
-        endRadius: 520
-      )
-
-      RadialGradient(
-        colors: [
-          StudioDesign.activeBlue.opacity(
-            colorScheme == .dark ? 0.07 : 0.04
-          ),
-          .clear,
-        ],
-        center: .bottomLeading,
-        startRadius: 10,
-        endRadius: 480
-      )
-    }
-    .ignoresSafeArea()
-  }
-
   private var header: some View {
     HStack(spacing: 14) {
-      AppMark()
-
-      VStack(alignment: .leading, spacing: 2) {
-        Text("HARDWARE CONTROLLER")
-          .font(
-            .system(
-              .caption2,
-              design: .rounded,
-              weight: .bold
-            )
-          )
-          .tracking(1.8)
-          .foregroundStyle(.secondary)
-
-        Text("Your controls, exactly as you want them.")
-          .font(
-            .system(
-              .title3,
-              design: .default,
-              weight: .semibold
-            )
-          )
-      }
+      Text("Hardware Controller")
+        .font(.system(.title2, design: .default, weight: .semibold))
 
       Spacer()
 
@@ -218,61 +204,42 @@ struct ControllerView: View {
       .buttonStyle(.borderless)
       .help("Manage Profiles")
 
-      if model.isDemoMode {
-        StatusPill(
-          title: "Demo input",
-          systemImage: "sparkles",
-          color: StudioDesign.activeBlue
-        )
-      } else if model.requiresInstallation {
-        StatusPill(
-          title: "Install required",
-          systemImage: "externaldrive.badge.exclamationmark",
-          color: StudioDesign.warning
-        )
-      } else if model.hardwareInputFailure != nil {
-        StatusPill(
-          title: "Controller unavailable",
-          systemImage: "exclamationmark.triangle.fill",
-          color: StudioDesign.warning
-        )
-      } else if model.actionDispatchFailed {
-        StatusPill(
-          title: "Action failed",
-          systemImage: "exclamationmark.triangle.fill",
-          color: StudioDesign.warning
-        )
-      } else if model.isConnected
-        && model.hasBlockedConfiguredAction
-      {
-        StatusPill(
-          title: "Action blocked",
-          systemImage: "hand.raised.fill",
-          color: StudioDesign.warning
-        )
-      } else if model.isConnected {
-        StatusPill(
-          title: "Ready",
-          systemImage: "checkmark.circle.fill",
-          color: StudioDesign.accent
-        )
-      } else {
-        StatusPill(
-          title: "Controller disconnected",
-          systemImage: "cable.connector.slash",
-          color: .secondary
-        )
-      }
+      StatusPill(
+        title: headerStatus.title,
+        systemImage: headerStatus.systemImage,
+        color: headerStatus.color
+      )
+    }
+  }
+
+  /// The single data-driven header status, in strict precedence order.
+  private var headerStatus: (title: String, systemImage: String, color: Color) {
+    if model.isDemoMode {
+      ("Demo input", "sparkles", StudioDesign.activeBlue)
+    } else if model.requiresInstallation {
+      (
+        "Install required", "externaldrive.badge.exclamationmark",
+        StudioDesign.warning
+      )
+    } else if model.hardwareInputFailure != nil {
+      (
+        "Controller unavailable", "exclamationmark.triangle.fill",
+        StudioDesign.warning
+      )
+    } else if model.actionDispatchFailed {
+      ("Action failed", "exclamationmark.triangle.fill", StudioDesign.warning)
+    } else if model.isConnected && model.hasBlockedConfiguredAction {
+      ("Action blocked", "hand.raised.fill", StudioDesign.warning)
+    } else if model.isConnected {
+      ("Ready", "checkmark.circle.fill", StudioDesign.accent)
+    } else {
+      ("Controller disconnected", "cable.connector.slash", Color.secondary)
     }
   }
 
   private var footer: some View {
     HStack {
       Label("Local only", systemImage: "lock.fill")
-      Text("•")
-      Text("No accounts")
-      Text("•")
-      Text("No cloud inference")
 
       Spacer()
 
@@ -327,142 +294,6 @@ private struct UnconfiguredDeviceCard: View {
   }
 }
 
-private struct ActionDispatchCard: View {
-  var body: some View {
-    HStack(spacing: 14) {
-      Image(systemName: "keyboard.badge.exclamationmark")
-        .font(.system(size: 22, weight: .medium))
-        .foregroundStyle(StudioDesign.warning)
-        .frame(width: 42, height: 42)
-        .background(
-          StudioDesign.warning.opacity(0.12),
-          in: RoundedRectangle(cornerRadius: 11)
-        )
-
-      VStack(alignment: .leading, spacing: 3) {
-        Text("Action could not start")
-          .font(
-            .system(
-              .subheadline,
-              design: .default,
-              weight: .semibold
-            )
-          )
-        Text(
-          "The physical press was received, but the configured action could not be dispatched. Check the permission cards and try again."
-        )
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
-      }
-
-      Spacer(minLength: 12)
-    }
-    .padding(15)
-    .background(
-      StudioDesign.warning.opacity(0.07),
-      in: RoundedRectangle(
-        cornerRadius: StudioDesign.compactCornerRadius,
-        style: .continuous
-      )
-    )
-    .overlay {
-      RoundedRectangle(
-        cornerRadius: StudioDesign.compactCornerRadius,
-        style: .continuous
-      )
-      .strokeBorder(StudioDesign.warning.opacity(0.20))
-    }
-  }
-}
-
-private struct InstallationCard: View {
-  let model: AppModel
-
-  var body: some View {
-    HStack(spacing: 14) {
-      Image(systemName: "arrow.down.app.fill")
-        .font(.system(size: 22, weight: .medium))
-        .foregroundStyle(StudioDesign.warning)
-        .frame(width: 42, height: 42)
-        .background(
-          StudioDesign.warning.opacity(0.12),
-          in: RoundedRectangle(cornerRadius: 11)
-        )
-
-      VStack(alignment: .leading, spacing: 3) {
-        Text("Install before using")
-          .font(
-            .system(
-              .subheadline,
-              design: .default,
-              weight: .semibold
-            )
-          )
-        Text(
-          "This copy is running from a disk image. Drag Hardware Controller to Applications, quit this copy, eject the disk image, and reopen the installed app."
-        )
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
-      }
-
-      Spacer(minLength: 12)
-
-      Button("Show Installer", action: model.revealInstaller)
-        .buttonStyle(.borderedProminent)
-    }
-    .padding(15)
-    .background(
-      StudioDesign.warning.opacity(0.07),
-      in: RoundedRectangle(
-        cornerRadius: StudioDesign.compactCornerRadius,
-        style: .continuous
-      )
-    )
-    .overlay {
-      RoundedRectangle(
-        cornerRadius: StudioDesign.compactCornerRadius,
-        style: .continuous
-      )
-      .strokeBorder(StudioDesign.warning.opacity(0.20))
-    }
-  }
-}
-
-private struct AppMark: View {
-  var body: some View {
-    ZStack {
-      RoundedRectangle(cornerRadius: 13, style: .continuous)
-        .fill(
-          LinearGradient(
-            colors: [
-              StudioDesign.accent,
-              StudioDesign.activeBlue,
-            ],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-          )
-        )
-
-      HStack(alignment: .bottom, spacing: 3) {
-        markBar(height: 14)
-        markBar(height: 22)
-        markBar(height: 14)
-      }
-    }
-    .frame(width: 46, height: 46)
-    .shadow(color: StudioDesign.accent.opacity(0.24), radius: 12, y: 5)
-    .accessibilityHidden(true)
-  }
-
-  private func markBar(height: CGFloat) -> some View {
-    RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-      .fill(.white.opacity(0.94))
-      .frame(width: 5, height: height)
-  }
-}
-
 struct NoticeBanner: View {
   let message: String
   let dismiss: () -> Void
@@ -489,222 +320,22 @@ struct NoticeBanner: View {
   }
 }
 
-private struct HardwareInputCard: View {
-  let message: String
-  let retry: () -> Void
-
-  var body: some View {
-    HStack(spacing: 14) {
-      Image(systemName: "cable.connector.slash")
-        .font(.system(size: 22, weight: .medium))
-        .foregroundStyle(StudioDesign.warning)
-        .frame(width: 42, height: 42)
-        .background(
-          StudioDesign.warning.opacity(0.12),
-          in: RoundedRectangle(cornerRadius: 11)
-        )
-
-      VStack(alignment: .leading, spacing: 3) {
-        Text("Controller unavailable")
-          .font(
-            .system(
-              .subheadline,
-              design: .default,
-              weight: .semibold
-            )
-          )
-        Text(message)
-          .font(.caption)
-          .foregroundStyle(.secondary)
-          .fixedSize(horizontal: false, vertical: true)
-      }
-
-      Spacer(minLength: 12)
-
-      Button("Retry", action: retry)
-        .buttonStyle(.borderedProminent)
-    }
-    .padding(15)
-    .background(
-      StudioDesign.warning.opacity(0.07),
-      in: RoundedRectangle(
-        cornerRadius: StudioDesign.compactCornerRadius,
-        style: .continuous
-      )
-    )
-    .overlay {
-      RoundedRectangle(
-        cornerRadius: StudioDesign.compactCornerRadius,
-        style: .continuous
-      )
-      .strokeBorder(StudioDesign.warning.opacity(0.20))
-    }
-  }
-}
-
-private struct AccessibilityCard: View {
-  let model: AppModel
-
-  var body: some View {
-    HStack(spacing: 14) {
-      Image(systemName: "hand.raised.fill")
-        .font(.system(size: 22, weight: .medium))
-        .foregroundStyle(StudioDesign.warning)
-        .frame(width: 42, height: 42)
-        .background(
-          StudioDesign.warning.opacity(0.12),
-          in: RoundedRectangle(cornerRadius: 11)
-        )
-
-      VStack(alignment: .leading, spacing: 3) {
-        Text("Allow focused-app control")
-          .font(
-            .system(
-              .subheadline,
-              design: .default,
-              weight: .semibold
-            )
-          )
-        Text(
-          "Accessibility lets Hardware Controller insert local text and send your chosen shortcuts. Only the optional Local AI nearby-text setting reads a bounded window from the selected nonsecure field. The app never monitors your keystrokes."
-        )
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
-      }
-
-      Spacer(minLength: 12)
-
-      Button("Open Settings") {
-        model.requestAccessibility()
-        model.openAccessibilitySettings()
-      }
-      .buttonStyle(.borderedProminent)
-    }
-    .padding(15)
-    .background(
-      StudioDesign.warning.opacity(0.07),
-      in: RoundedRectangle(
-        cornerRadius: StudioDesign.compactCornerRadius,
-        style: .continuous
-      )
-    )
-    .overlay {
-      RoundedRectangle(
-        cornerRadius: StudioDesign.compactCornerRadius,
-        style: .continuous
-      )
-      .strokeBorder(StudioDesign.warning.opacity(0.20))
-    }
-  }
-}
-
-private struct TranscriptionPermissionCard: View {
-  let title: String
-  let detail: String
-  let systemImage: String
+/// The status-dependent Allow / Open Settings button shared by the microphone
+/// and speech-recognition permission notices.
+private struct PermissionActionButton: View {
   let status: PermissionStatus
   let request: () -> Void
   let openSettings: () -> Void
 
   var body: some View {
-    HStack(spacing: 14) {
-      Image(systemName: systemImage)
-        .font(.system(size: 22, weight: .medium))
-        .foregroundStyle(StudioDesign.warning)
-        .frame(width: 42, height: 42)
-        .background(
-          StudioDesign.warning.opacity(0.12),
-          in: RoundedRectangle(cornerRadius: 11)
-        )
-
-      VStack(alignment: .leading, spacing: 3) {
-        Text(title)
-          .font(
-            .system(
-              .subheadline,
-              design: .default,
-              weight: .semibold
-            )
-          )
-        Text(detail)
-          .font(.caption)
-          .foregroundStyle(.secondary)
-          .fixedSize(horizontal: false, vertical: true)
+    Button(status == .notDetermined ? "Allow" : "Open Settings") {
+      if status == .notDetermined {
+        request()
+      } else {
+        openSettings()
       }
-
-      Spacer(minLength: 12)
-
-      Button(
-        status == .notDetermined
-          ? "Allow"
-          : "Open Settings"
-      ) {
-        if status == .notDetermined {
-          request()
-        } else {
-          openSettings()
-        }
-      }
-      .buttonStyle(.borderedProminent)
     }
-    .padding(15)
-    .background(
-      StudioDesign.warning.opacity(0.07),
-      in: RoundedRectangle(
-        cornerRadius: StudioDesign.compactCornerRadius,
-        style: .continuous
-      )
-    )
-    .overlay {
-      RoundedRectangle(
-        cornerRadius: StudioDesign.compactCornerRadius,
-        style: .continuous
-      )
-      .strokeBorder(StudioDesign.warning.opacity(0.20))
-    }
-  }
-}
-
-private struct LegacyShortcutCard: View {
-  var body: some View {
-    HStack(spacing: 14) {
-      Image(systemName: "arrow.triangle.2.circlepath")
-        .font(.system(size: 21, weight: .semibold))
-        .foregroundStyle(StudioDesign.warning)
-        .frame(width: 42, height: 42)
-        .background(
-          StudioDesign.warning.opacity(0.12),
-          in: RoundedRectangle(cornerRadius: 11)
-        )
-
-      VStack(alignment: .leading, spacing: 3) {
-        Text("Switch this control to Local Dictation")
-          .font(.subheadline.weight(.semibold))
-        Text(
-          "A Control–Option keyboard shortcut is still selected. That asks macOS to handle the key command; it does not use Hardware Controller's local transcription. Change the control's Action below to Local Dictation."
-        )
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .fixedSize(horizontal: false, vertical: true)
-      }
-      Spacer(minLength: 12)
-    }
-    .padding(15)
-    .background(
-      StudioDesign.warning.opacity(0.07),
-      in: RoundedRectangle(
-        cornerRadius: StudioDesign.compactCornerRadius,
-        style: .continuous
-      )
-    )
-    .overlay {
-      RoundedRectangle(
-        cornerRadius: StudioDesign.compactCornerRadius,
-        style: .continuous
-      )
-      .strokeBorder(StudioDesign.warning.opacity(0.20))
-    }
+    .buttonStyle(.borderedProminent)
   }
 }
 
@@ -717,51 +348,20 @@ private struct TranscriptionStatusView: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      HStack(alignment: .top, spacing: 14) {
-        Image(systemName: snapshot.phase.systemImage)
-          .font(.system(size: 22, weight: .semibold))
-          .foregroundStyle(snapshot.phase.color)
-          .frame(width: 42, height: 42)
-          .background(
-            snapshot.phase.color.opacity(0.12),
-            in: RoundedRectangle(cornerRadius: 11)
-          )
-
-        VStack(alignment: .leading, spacing: 5) {
-          HStack(spacing: 8) {
-            Text(snapshot.phase.displayTitle)
-              .font(.subheadline.weight(.semibold))
-            if let target = snapshot.targetApplicationName,
-              snapshot.phase != .idle
-            {
-              Text("→ \(target)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
-          }
-
-          Text(statusDetail)
-            .font(.caption)
-            .foregroundStyle(
-              snapshot.phase == .failed
-                ? StudioDesign.warning
-                : .secondary
-            )
-            .textSelection(.enabled)
-            .fixedSize(horizontal: false, vertical: true)
+    StatusCard(
+      phase: snapshot.phase,
+      target: snapshot.phase != .idle
+        ? snapshot.targetApplicationName : nil,
+      detail: statusDetail,
+      detailIsWarning: snapshot.phase == .failed
+    ) {
+      if snapshot.hasRecoverableTranscript {
+        Button("Copy Text") {
+          model.copyRecoverableTranscript()
         }
-
-        Spacer(minLength: 12)
-
-        if snapshot.hasRecoverableTranscript {
-          Button("Copy Text") {
-            model.copyRecoverableTranscript()
-          }
-          .buttonStyle(.bordered)
-        }
+        .buttonStyle(.bordered)
       }
-
+    } footer: {
       // The focusable target lives with the live status so dictation
       // inserts here naturally; the app otherwise inserts into whatever
       // external field holds focus. Once a transcript completes it settles
@@ -793,8 +393,6 @@ private struct TranscriptionStatusView: View {
         }
       }
     }
-    .padding(15)
-    .studioCard(highlighted: snapshot.phase.isActive)
   }
 
   private var statusDetail: String {
@@ -837,40 +435,13 @@ private struct LocalAITranscriptionStatusView: View {
   }
 
   var body: some View {
-    HStack(alignment: .top, spacing: 14) {
-      Image(systemName: snapshot.phase.systemImage)
-        .font(.system(size: 22, weight: .semibold))
-        .foregroundStyle(snapshot.phase.color)
-        .frame(width: 42, height: 42)
-        .background(
-          snapshot.phase.color.opacity(0.12),
-          in: RoundedRectangle(cornerRadius: 11)
-        )
-
-      VStack(alignment: .leading, spacing: 5) {
-        HStack(spacing: 8) {
-          Text(snapshot.phase.displayTitle)
-            .font(.subheadline.weight(.semibold))
-          if let target = snapshot.targetApplicationName,
-            snapshot.phase != .idle
-          {
-            Text("→ \(target)")
-              .font(.caption)
-              .foregroundStyle(.secondary)
-          }
-        }
-        Text(statusDetail)
-          .font(.caption)
-          .foregroundStyle(
-            snapshot.phase == .failed
-              ? StudioDesign.warning : .secondary
-          )
-          .textSelection(.enabled)
-          .fixedSize(horizontal: false, vertical: true)
-      }
-
-      Spacer(minLength: 12)
-
+    StatusCard(
+      phase: snapshot.phase,
+      target: snapshot.phase != .idle
+        ? snapshot.targetApplicationName : nil,
+      detail: statusDetail,
+      detailIsWarning: snapshot.phase == .failed
+    ) {
       if !snapshot.rawText.isEmpty {
         Button("Copy Raw") {
           model.copyLocalAITranscript(refined: false)
@@ -884,8 +455,6 @@ private struct LocalAITranscriptionStatusView: View {
         .buttonStyle(.bordered)
       }
     }
-    .padding(15)
-    .studioCard(highlighted: snapshot.phase.isActive)
   }
 
   private var statusDetail: String {
@@ -939,8 +508,8 @@ private struct LocalAITranscriptionStatusView: View {
   }
 }
 
-extension TranscriptionPhase {
-  fileprivate var displayTitle: String {
+extension TranscriptionPhase: DictationPhasePresenting {
+  var displayTitle: String {
     switch self {
     case .idle:
       "Local Dictation ready"
@@ -959,7 +528,7 @@ extension TranscriptionPhase {
     }
   }
 
-  fileprivate var systemImage: String {
+  var systemImage: String {
     switch self {
     case .idle, .completed:
       "waveform.badge.checkmark"
@@ -976,7 +545,7 @@ extension TranscriptionPhase {
     }
   }
 
-  fileprivate var color: Color {
+  var color: Color {
     switch self {
     case .idle, .completed:
       StudioDesign.accent
@@ -987,7 +556,7 @@ extension TranscriptionPhase {
     }
   }
 
-  fileprivate var isActive: Bool {
+  var isActive: Bool {
     [.preparing, .listening, .finalizing, .canceling]
       .contains(self)
   }
@@ -1022,8 +591,8 @@ extension TranscriptionFailure {
   }
 }
 
-extension LocalAIDictationPhase {
-  fileprivate var displayTitle: String {
+extension LocalAIDictationPhase: DictationPhasePresenting {
+  var displayTitle: String {
     switch self {
     case .idle:
       "Local AI Dictation ready"
@@ -1048,7 +617,7 @@ extension LocalAIDictationPhase {
     }
   }
 
-  fileprivate var systemImage: String {
+  var systemImage: String {
     switch self {
     case .idle, .completed:
       "waveform.badge.checkmark"
@@ -1069,7 +638,7 @@ extension LocalAIDictationPhase {
     }
   }
 
-  fileprivate var color: Color {
+  var color: Color {
     switch self {
     case .idle, .completed:
       StudioDesign.accent
@@ -1081,7 +650,7 @@ extension LocalAIDictationPhase {
     }
   }
 
-  fileprivate var isActive: Bool {
+  var isActive: Bool {
     ![.idle, .completed, .failed].contains(self)
   }
 }
