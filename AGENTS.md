@@ -164,3 +164,20 @@
 - Preserve both `CFBundleShortVersionString` and `CFBundleVersion` during
   routine changes. An agent may recommend changing either value, but must not
   apply the exact new value without explicit user approval.
+
+## Agent skills
+
+### Issue tracker
+
+Issues live as local markdown files under `.scratch/<feature-slug>/`. See
+`docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five canonical triage roles, using their default label strings. See
+`docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: root `CONTEXT.md` plus decision records under `docs/decisions/`.
+See `docs/agents/domain.md`.
