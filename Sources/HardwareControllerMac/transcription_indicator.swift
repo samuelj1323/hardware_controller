@@ -48,31 +48,41 @@ public enum TranscriptionIndicatorPolicy {
   public static func presentation(
     for snapshot: TranscriptionSnapshot
   ) -> TranscriptionIndicatorPresentation? {
-    guard
-      !snapshot.showsInlineProvisionalText,
-      [.listening, .finalizing].contains(snapshot.phase)
-    else {
+    let kind: TranscriptionIndicatorKind
+    let title: String
+    switch snapshot.phase {
+    case .idle, .completed, .failed:
       return nil
+    case .preparing:
+      (kind, title) = (.preparing, "Preparing")
+    case .listening:
+      (kind, title) = (.listening, "Listening")
+    case .finalizing:
+      (kind, title) = (.finalizing, "Finalizing")
+    case .canceling:
+      (kind, title) = (.canceling, "Canceling")
     }
 
-    var transcript = snapshot.finalText
-    TranscriptAccumulator.append(
-      snapshot.volatileText,
-      to: &transcript
-    )
-    guard !transcript.isEmpty else {
-      return nil
+    // While the app composes provisional text directly into the focused field,
+    // repeating that text in the floating pill would duplicate it. The pill then
+    // reads as a live "dictation active" affordance beside the caret, matching
+    // the Local AI path and showing over whatever app now holds focus. When the
+    // app cannot compose inline it falls back to displaying the transcript.
+    var transcript: String?
+    if snapshot.showsInlineProvisionalText {
+      transcript = nil
+    } else {
+      var accumulated = snapshot.finalText
+      TranscriptAccumulator.append(
+        snapshot.volatileText,
+        to: &accumulated
+      )
+      transcript = accumulated.isEmpty ? nil : accumulated
     }
 
     return TranscriptionIndicatorPresentation(
-      kind:
-        snapshot.phase == .finalizing
-        ? .finalizing
-        : .listening,
-      title:
-        snapshot.phase == .finalizing
-        ? "Finalizing"
-        : "Listening",
+      kind: kind,
+      title: title,
       detail: snapshot.targetApplicationName,
       transcript: transcript
     )
