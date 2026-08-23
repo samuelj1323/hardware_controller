@@ -1,14 +1,14 @@
-# 0029: Electron accessibility activation and evidence-based refinement deadline
+# 0030: Electron accessibility activation and evidence-based refinement deadline
 
 - **Status:** Accepted
 - **Date:** 2026-08-23
 - **Amends:**
-  [`0028_universal_foreground_dictation_fallback.md`](0028_universal_foreground_dictation_fallback.md)
+  [`0029_universal_foreground_dictation_fallback.md`](0029_universal_foreground_dictation_fallback.md)
 
 ## Context
 
 Physical verification of the decision
-[`0028`](0028_universal_foreground_dictation_fallback.md) fallback against the
+[`0029`](0029_universal_foreground_dictation_fallback.md) fallback against the
 installed build found two defects.
 
 First, Notion still received no dictation. Probing with a standalone harness

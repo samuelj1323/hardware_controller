@@ -301,6 +301,15 @@ final class AppModel {
     await runtime.stop()
   }
 
+  /// Joins current presentation intents, then yields to snapshot delivery.
+  func waitForPendingIntents() async {
+    await startTask?.value
+    for task in intentTasks {
+      await task.value
+    }
+    await Task.yield()
+  }
+
   /// Ends active process work before system sleep.
   func prepareForSleep() async {
     await runtime.prepareForSleep()
@@ -696,18 +705,6 @@ final class AppModel {
       await runtime.clearNotice()
     }
   }
-
-  #if DEBUG
-    /// Awaits the start and user-intent pipeline so tests observe published
-    /// state deterministically instead of racing a wall clock. Not compiled
-    /// into release builds.
-    func drainPendingIntents() async {
-      await startTask?.value
-      for task in intentTasks {
-        await task.value
-      }
-    }
-  #endif
 
   /// Preserves main-actor user-intent order before entering the runtime actor.
   private func enqueueIntent(

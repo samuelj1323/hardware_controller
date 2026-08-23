@@ -24,8 +24,8 @@ struct ApplicationRuntimeTest {
   }
 
   /// Starts hardware before a slow optional provider readiness check returns.
-  @Test
-  func localAIReadinessNeverDelaysHardwareStartup() async throws {
+  @Test(.timeLimit(.minutes(1)))
+  func localAIReadinessNeverDelaysHardwareStartup() async {
     let fixture = RuntimeFixture(
       blocksLocalAIReadiness: true
     )

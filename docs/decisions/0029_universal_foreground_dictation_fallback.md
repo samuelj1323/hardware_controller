@@ -1,4 +1,4 @@
-# 0028: Pasteboard dictation fallback for non-Accessibility editors
+# 0029: Pasteboard dictation fallback for non-Accessibility editors
 
 - **Status:** Accepted
 - **Date:** 2026-08-23
