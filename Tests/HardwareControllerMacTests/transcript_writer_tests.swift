@@ -240,6 +240,45 @@ struct TranscriptWriterTests {
     #expect((value as? String)?.contains(marker) == true)
   }
 
+  /// Paste targets deliver the whole payload in one shot after a single focus
+  /// check, with no caret-anchor revalidation, since they expose no range.
+  @Test
+  func pasteTargetInsertsOnceAfterFocusCheck() throws {
+    let inserter = RecordingTextInserter()
+    let writer = SafeTranscriptWriter(
+      targeter: FocusSequenceTargeter(results: [true]),
+      inserter: inserter,
+      maximumUTF16UnitsPerInsertion: 4
+    )
+
+    try writer.insert("abcdefgh", into: pasteTarget())
+
+    #expect(inserter.inserted == ["abcdefgh"])
+  }
+
+  @Test
+  func pasteTargetAbortsWhenFocusLeaves() throws {
+    let inserter = RecordingTextInserter()
+    let writer = SafeTranscriptWriter(
+      targeter: FocusSequenceTargeter(results: [false]),
+      inserter: inserter
+    )
+
+    #expect(throws: TranscriptionFailure.focusChanged) {
+      try writer.insert("hello", into: pasteTarget())
+    }
+    #expect(inserter.inserted.isEmpty)
+  }
+
+  private func pasteTarget() -> FocusedTextTarget {
+    FocusedTextTarget(
+      element: AXUIElementCreateSystemWide(),
+      processIdentifier: 42,
+      applicationName: "Zed",
+      deliveryCapability: .pasteboardPaste
+    )
+  }
+
   private func makeTarget() -> FocusedTextTarget {
     FocusedTextTarget(
       element: AXUIElementCreateSystemWide(),

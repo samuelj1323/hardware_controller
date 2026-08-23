@@ -75,7 +75,10 @@ public actor LocalAIDictationController {
     profileName: String,
     locale: Locale = .current,
     finalizationTimeout: Duration = .seconds(5),
-    refinementTimeout: Duration = .seconds(3),
+    // Measured Apple on-device refinement needs 7.5 s warm and 17.4 s cold;
+    // the previous 3 s budget rejected every real refinement before it could
+    // produce text. 45 s also covers a cold Ollama model load.
+    refinementTimeout: Duration = .seconds(45),
     snapshotHandler: @escaping SnapshotHandler = { _ in }
   ) {
     let preparedTargeter = PreparedLocalAITargeter(

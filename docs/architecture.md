@@ -206,14 +206,21 @@ Current executors:
   receive one guarded buffered payload. Finalization has a five-second
   watchdog, every route revalidates focus and caret ownership, and failures
   retain recoverable text.
-- **Local AI Dictation:** captures the same safe target and composes the shared
-  microphone and Apple recognition controller in final-only mode. It warms the
-  selected provider while speech continues, applies deterministic dictionary
-  replacements, sends immutable typed context to one local refiner, validates
-  protected content and semantic bounds, then inserts refined or raw fallback
-  text exactly once. Preparation plus generation share a three-second
-  post-final-transcript deadline. The deadline race returns without awaiting a
-  provider that ignores cancellation; every late result is discarded.
+ - **Local AI Dictation:** captures the same safe target and composes the shared
+   microphone and Apple recognition controller in final-only mode. It warms the
+   selected provider while speech continues, applies deterministic dictionary
+   replacements, sends immutable typed context to one local refiner, validates
+   protected content and semantic bounds, then inserts refined or raw fallback
+   text exactly once. Preparation plus generation share a forty-five-second
+   post-final-transcript deadline sized to measured provider latency (7.5 s
+   warm, 17.4 s cold on Apple on-device hardware). The deadline race returns
+   without awaiting a provider that ignores cancellation; every late result is
+   discarded.
+
+Target capture asks Chromium-based engines (Notion) once to build their
+Accessibility tree via `AXManualAccessibility` when the first query finds no
+focused element, then polls briefly; without this request Electron exposes no
+focused element at all and every session failed with `noFocusedTextField`.
 
 One process-wide `DictationWorkflowCoordinator` serializes commands and cancels
 the other Dictation workflow before beginning a replacement. The Actions keep

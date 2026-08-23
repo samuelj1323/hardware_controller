@@ -2,7 +2,9 @@ import Foundation
 import HardwareControllerCore
 import SwiftUI
 
-/// Renders one Driver-described Device setup through shared Control editors.
+/// Renders one Driver-described Device setup as a single grouped card of compact
+/// Control rows. The live per-Control state lives in the stage above; this
+/// surface is settings only, so rows stay dense and share one card.
 struct DeviceBindingEditor: View {
   let model: AppModel
   let descriptor: DeviceModelDescriptor
@@ -10,11 +12,14 @@ struct DeviceBindingEditor: View {
   var configurationID: UUID?
 
   var body: some View {
-    LazyVGrid(columns: columns, spacing: 14) {
+    VStack(spacing: 0) {
       ForEach(
         Array(descriptor.controls.enumerated()),
         id: \.element.id
       ) { index, control in
+        if index > 0 {
+          Divider().padding(.horizontal, 16)
+        }
         ControlEditorView(
           model: model,
           control: control,
@@ -25,12 +30,7 @@ struct DeviceBindingEditor: View {
         )
       }
     }
-  }
-
-  private var columns: [GridItem] {
-    Array(
-      repeating: GridItem(.flexible(), spacing: 14),
-      count: max(1, min(3, descriptor.controls.count))
-    )
+    .padding(.vertical, 4)
+    .studioCard()
   }
 }

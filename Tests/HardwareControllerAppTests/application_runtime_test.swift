@@ -35,7 +35,7 @@ struct ApplicationRuntimeTest {
         snapshotHandler: fixture.snapshots.append
       )
     }
-    await fixture.process.waitUntilLocalAIReadinessIsBlocked()
+    await fixture.process.waitUntilLocalAIReadinessBlocked()
 
     #expect(fixture.process.startCount == 1)
     fixture.process.completeLocalAIReadiness()
@@ -170,9 +170,7 @@ struct ApplicationRuntimeTest {
     let testTask = Task {
       await fixture.runtime.testLocalAIProvider()
     }
-    try await waitUntil {
-      fixture.process.localAIProviderTestIsBlocked
-    }
+    await fixture.process.waitUntilLocalAIProviderTestBlocked()
     var settings = LocalAISettings.default
     settings.provider = .ollama
 
@@ -825,10 +823,13 @@ private final class FakeApplicationProcess:
   private var preferredMicrophoneUIDStorage: [String?] = []
   private var localAIReadinessStorage = LocalAIReadinessSnapshot.checking
   private var localAIReadinessContinuation: CheckedContinuation<Void, Never>?
-  private var localAIReadinessObservers: [CheckedContinuation<Void, Never>] = []
   private let blocksLocalAIReadiness: Bool
   private var localAIProviderTestContinuation: CheckedContinuation<Void, Never>?
   private let blocksLocalAIProviderTest: Bool
+  private var readinessBlockedWaiter: CheckedContinuation<Void, Never>?
+  private var readinessDidBlock = false
+  private var providerTestBlockedWaiter: CheckedContinuation<Void, Never>?
+  private var providerTestDidBlock = false
 
   init(
     blocksLocalAIReadiness: Bool,
@@ -884,22 +885,35 @@ private final class FakeApplicationProcess:
     set { lock.withLock { localAIReadinessStorage = newValue } }
   }
 
-  var localAIProviderTestIsBlocked: Bool {
-    lock.withLock { localAIProviderTestContinuation != nil }
-  }
-
-  /// Waits until readiness is blocked after hardware startup completes.
-  func waitUntilLocalAIReadinessIsBlocked() async {
-    await withCheckedContinuation { observer in
-      let shouldResume = lock.withLock {
-        guard localAIReadinessContinuation == nil else {
+  /// Suspends until a blocked readiness request is actually pending, so tests
+  /// observe the mid-flight state deterministically instead of polling a clock.
+  func waitUntilLocalAIReadinessBlocked() async {
+    await withCheckedContinuation { continuation in
+      let alreadyBlocked = lock.withLock { () -> Bool in
+        if readinessDidBlock {
           return true
         }
-        localAIReadinessObservers.append(observer)
+        readinessBlockedWaiter = continuation
         return false
       }
-      if shouldResume {
-        observer.resume()
+      if alreadyBlocked {
+        continuation.resume()
+      }
+    }
+  }
+
+  /// Suspends until a blocked provider test is actually pending.
+  func waitUntilLocalAIProviderTestBlocked() async {
+    await withCheckedContinuation { continuation in
+      let alreadyBlocked = lock.withLock { () -> Bool in
+        if providerTestDidBlock {
+          return true
+        }
+        providerTestBlockedWaiter = continuation
+        return false
+      }
+      if alreadyBlocked {
+        continuation.resume()
       }
     }
   }
@@ -1011,15 +1025,15 @@ private final class FakeApplicationProcess:
   func localAIReadiness() async -> LocalAIReadinessSnapshot {
     if blocksLocalAIReadiness {
       await withCheckedContinuation { continuation in
-        let observers = lock.withLock {
+        let waiter = lock.withLock {
+          () -> CheckedContinuation<Void, Never>? in
           localAIReadinessContinuation = continuation
-          let observers = localAIReadinessObservers
-          localAIReadinessObservers.removeAll()
-          return observers
+          readinessDidBlock = true
+          let waiter = readinessBlockedWaiter
+          readinessBlockedWaiter = nil
+          return waiter
         }
-        for observer in observers {
-          observer.resume()
-        }
+        waiter?.resume()
       }
     }
     return localAIReadinessResult
@@ -1029,9 +1043,15 @@ private final class FakeApplicationProcess:
   func testLocalAIProvider() async -> LocalAIRefinementFailure? {
     if blocksLocalAIProviderTest {
       await withCheckedContinuation { continuation in
-        lock.withLock {
+        let waiter = lock.withLock {
+          () -> CheckedContinuation<Void, Never>? in
           localAIProviderTestContinuation = continuation
+          providerTestDidBlock = true
+          let waiter = providerTestBlockedWaiter
+          providerTestBlockedWaiter = nil
+          return waiter
         }
+        waiter?.resume()
       }
     }
     return nil

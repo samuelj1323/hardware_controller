@@ -28,13 +28,54 @@ struct TranscriptionIndicatorTests {
   }
 
   @Test
-  func passiveAndInlineStatesDoNotPresentAnIndicator() {
-    #expect(
+  func passiveStatesDoNotPresentAnIndicator() {
+    for phase in [
+      TranscriptionPhase.idle,
+      .completed,
+      .failed,
+    ] {
+      #expect(
+        TranscriptionIndicatorPolicy.presentation(
+          for: TranscriptionSnapshot(
+            sessionID: UUID(),
+            phase: phase,
+            volatileText: "",
+            finalText: "",
+            targetApplicationName: "Notes",
+            failure: nil
+          )
+        ) == nil
+      )
+    }
+  }
+
+  /// The pill appears the moment a session becomes active, before any text, so
+  /// it works as a live affordance over whatever app now holds focus.
+  @Test
+  func activeSessionPresentsImmediatelyWithoutTranscript() {
+    let presentation =
       TranscriptionIndicatorPolicy.presentation(
-        for: TranscriptionSnapshot.idle
-      ) == nil
-    )
-    #expect(
+        for: TranscriptionSnapshot(
+          sessionID: UUID(),
+          phase: .listening,
+          volatileText: "",
+          finalText: "",
+          targetApplicationName: "Chrome",
+          failure: nil
+        )
+      )
+
+    #expect(presentation?.kind == .listening)
+    #expect(presentation?.title == "Listening")
+    #expect(presentation?.detail == "Chrome")
+    #expect(presentation?.transcript == nil)
+  }
+
+  /// Inline composition inserts text into the field directly, so the pill omits
+  /// the transcript to avoid duplicating it while still showing "Listening".
+  @Test
+  func inlineCompositionShowsAffordanceWithoutDuplicatingText() {
+    let presentation =
       TranscriptionIndicatorPolicy.presentation(
         for: TranscriptionSnapshot(
           sessionID: UUID(),
@@ -45,12 +86,15 @@ struct TranscriptionIndicatorTests {
           failure: nil,
           showsInlineProvisionalText: true
         )
-      ) == nil
-    )
+      )
+
+    #expect(presentation?.kind == .listening)
+    #expect(presentation?.transcript == nil)
+    #expect(presentation?.detail == "Notes")
   }
 
   @Test
-  func compatibilityTargetPresentsOnlyANonemptyActiveTranscript() {
+  func fallbackTargetPresentsTheActiveTranscript() {
     let presentation =
       TranscriptionIndicatorPolicy.presentation(
         for: TranscriptionSnapshot(

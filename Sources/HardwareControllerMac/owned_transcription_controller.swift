@@ -408,7 +408,7 @@ public actor OwnedTranscriptionController {
     }
 
     if let target,
-      case .bufferedEvent = target.deliveryCapability
+      target.deliveryCapability.buffersUntilFinalization
     {
       return
     }
@@ -491,7 +491,7 @@ public actor OwnedTranscriptionController {
       }
 
       if let target,
-        case .bufferedEvent = target.deliveryCapability,
+        target.deliveryCapability.buffersUntilFinalization,
         !state.snapshot.finalText.isEmpty
       {
         do {

@@ -1,3 +1,4 @@
+import AppKit
 @preconcurrency import ApplicationServices
 import CoreGraphics
 import Foundation
@@ -223,6 +224,104 @@ struct CoreGraphicsUnicodeTextEventPoster:
   }
 }
 
+protocol PasteboardTextWriting: Sendable {
+  /// Places text on the pasteboard, synthesizes a paste into the focused app,
+  /// then restores the prior pasteboard contents. Returns whether the paste
+  /// keystroke was posted.
+  func paste(_ text: String) -> Bool
+}
+
+/// Writes to `NSPasteboard` and synthesizes Command-V. Used only for the
+/// pasteboard fallback tier (Zed and other custom text engines) per decision
+/// 0028; the original pasteboard is saved and restored so the user's clipboard
+/// survives. This is the single sanctioned exception to the "no pasteboard or
+/// modifier synthesis" rule, and it never synthesizes Return or deletion.
+struct CoreGraphicsPasteboardTextWriter: PasteboardTextWriting {
+  /// Delay before restoring the pasteboard, giving the target time to read the
+  /// pasted contents before they are replaced.
+  private let restoreDelay: DispatchTimeInterval = .milliseconds(250)
+
+  // Virtual key code for the ANSI "V" key (kVK_ANSI_V).
+  private static let vKeyCode: CGKeyCode = 0x09
+
+  func paste(_ text: String) -> Bool {
+    let posted = DispatchQueue.main.sync { () -> Bool in
+      let pasteboard = NSPasteboard.general
+      let saved = snapshot(pasteboard)
+      pasteboard.clearContents()
+      pasteboard.setString(text, forType: .string)
+      guard postCommandV() else {
+        restore(saved, to: pasteboard)
+        return false
+      }
+      DispatchQueue.main.asyncAfter(
+        deadline: .now() + restoreDelay
+      ) {
+        restore(saved, to: NSPasteboard.general)
+      }
+      return true
+    }
+    return posted
+  }
+
+  /// Captures every representation of every pasteboard item as raw data so the
+  /// clipboard can be restored faithfully, not just its string form.
+  private func snapshot(
+    _ pasteboard: NSPasteboard
+  ) -> [[NSPasteboard.PasteboardType: Data]] {
+    pasteboard.pasteboardItems?.map { item in
+      item.types.reduce(
+        into: [NSPasteboard.PasteboardType: Data]()
+      ) { representations, type in
+        if let data = item.data(forType: type) {
+          representations[type] = data
+        }
+      }
+    } ?? []
+  }
+
+  private func restore(
+    _ snapshot: [[NSPasteboard.PasteboardType: Data]],
+    to pasteboard: NSPasteboard
+  ) {
+    pasteboard.clearContents()
+    guard !snapshot.isEmpty else {
+      return
+    }
+    let items = snapshot.map { representations -> NSPasteboardItem in
+      let item = NSPasteboardItem()
+      for (type, data) in representations {
+        item.setData(data, forType: type)
+      }
+      return item
+    }
+    pasteboard.writeObjects(items)
+  }
+
+  private func postCommandV() -> Bool {
+    guard
+      let source = CGEventSource(stateID: .hidSystemState),
+      let keyDown = CGEvent(
+        keyboardEventSource: source,
+        virtualKey: Self.vKeyCode,
+        keyDown: true
+      ),
+      let keyUp = CGEvent(
+        keyboardEventSource: source,
+        virtualKey: Self.vKeyCode,
+        keyDown: false
+      )
+    else {
+      return false
+    }
+    keyDown.flags = .maskCommand
+    keyUp.flags = .maskCommand
+    keyDown.post(tap: .cghidEventTap)
+    keyUp.post(tap: .cghidEventTap)
+    return true
+  }
+}
+
 enum BufferedTextSanitizer {
   /// Removes controls that could submit or escape from the focused field.
   static func sanitize(_ text: String) -> String {
@@ -251,41 +350,52 @@ public struct AdaptiveFocusedTextInserter:
 {
   private let accessibility: AccessibilitySelectedTextInserter
   private let eventPoster: any UnicodeTextEventPosting
+  private let pasteboardWriter: any PasteboardTextWriting
 
   public init() {
     accessibility = AccessibilitySelectedTextInserter()
     eventPoster = CoreGraphicsUnicodeTextEventPoster()
+    pasteboardWriter = CoreGraphicsPasteboardTextWriter()
   }
 
   init(
     accessibility:
       AccessibilitySelectedTextInserter,
     eventPoster:
-      any UnicodeTextEventPosting
+      any UnicodeTextEventPosting,
+    pasteboardWriter:
+      any PasteboardTextWriting =
+      CoreGraphicsPasteboardTextWriter()
   ) {
     self.accessibility = accessibility
     self.eventPoster = eventPoster
+    self.pasteboardWriter = pasteboardWriter
   }
 
   public func insert(
     _ text: String,
     into target: FocusedTextTarget
   ) -> Bool {
-    guard
-      case .bufferedEvent(_, let destination) =
-        target.deliveryCapability
-    else {
+    switch target.deliveryCapability {
+    case .bufferedEvent(_, let destination):
+      let sanitized = BufferedTextSanitizer.sanitize(text)
+      guard !sanitized.isEmpty else {
+        return true
+      }
+      return eventPoster.post(
+        sanitized,
+        destination: destination,
+        to: target.processIdentifier
+      )
+    case .pasteboardPaste:
+      let sanitized = BufferedTextSanitizer.sanitize(text)
+      guard !sanitized.isEmpty else {
+        return true
+      }
+      return pasteboardWriter.paste(sanitized)
+    case .finalOnly, .liveComposition:
       return accessibility.insert(text, into: target)
     }
-    let sanitized = BufferedTextSanitizer.sanitize(text)
-    guard !sanitized.isEmpty else {
-      return true
-    }
-    return eventPoster.post(
-      sanitized,
-      destination: destination,
-      to: target.processIdentifier
-    )
   }
 
   public func selectedRange(
@@ -348,6 +458,19 @@ public struct SafeTranscriptWriter<
     _ text: String,
     into target: FocusedTextTarget
   ) throws {
+    if case .pasteboardPaste = target.deliveryCapability {
+      // Paste targets expose no readable caret range, so the exact-anchor
+      // revalidation used for buffered events cannot apply. Confirm the same
+      // application still holds focus, then paste at its live caret.
+      guard targeter.isStillFocused(target) else {
+        throw TranscriptionFailure.focusChanged
+      }
+      guard inserter.insert(text, into: target) else {
+        throw TranscriptionFailure.insertionFailed
+      }
+      return
+    }
+
     if case .bufferedEvent(let anchor, _) =
       target.deliveryCapability
     {

@@ -34,12 +34,27 @@ public enum FocusedTextDeliveryCapability:
     anchor: FocusedTextRange,
     destination: BufferedTextEventDestination
   )
+  /// Delivers the finalized transcript by writing it to the pasteboard and
+  /// synthesizing a paste. Reaches editors that expose no settable
+  /// Accessibility text and ignore synthetic keystrokes, such as GPUI (Zed).
+  case pasteboardPaste
 
   var showsInlineProvisionalText: Bool {
     if case .liveComposition = self {
       return true
     }
     return false
+  }
+
+  /// Buffered transports cannot revise already-sent text, so they accumulate
+  /// all recognition and emit exactly once at finalization.
+  var buffersUntilFinalization: Bool {
+    switch self {
+    case .bufferedEvent, .pasteboardPaste:
+      true
+    case .finalOnly, .liveComposition:
+      false
+    }
   }
 }
 
@@ -75,6 +90,19 @@ enum FocusedTextDeliveryPolicy {
       return .focusedForeground
     }
     return nil
+  }
+
+  /// Delivery for a focused, non-secure editor that exposes no settable
+  /// Accessibility text: Electron (Notion), GPUI (Zed), and terminals outside
+  /// the validated allowlist. Pasteboard paste is the one transport these
+  /// custom text engines reliably accept, since it depends only on the app
+  /// holding keyboard focus. This is a fallback only — it never displaces the
+  /// Accessibility, web-area, or captured-process paths, so no currently
+  /// working target changes.
+  static func pasteboardFallbackCapability()
+    -> FocusedTextDeliveryCapability
+  {
+    .pasteboardPaste
   }
 
   /// Identifies the physically validated terminal compatibility targets.
@@ -147,8 +175,19 @@ public final class FocusedTextTarget:
   }
 
   /// Keeps the same target lease while preventing provisional field mutation.
+  /// Strips live composition so callers that deliver a single final payload do
+  /// not stream provisional edits. Non-streaming transports (buffered events,
+  /// pasteboard paste) are preserved, since they are the only way to reach
+  /// their targets and already emit exactly once.
   func finalOnlyCopy() -> FocusedTextTarget {
-    FocusedTextTarget(
+    let capability: FocusedTextDeliveryCapability
+    switch deliveryCapability {
+    case .finalOnly, .liveComposition:
+      capability = .finalOnly
+    case .bufferedEvent, .pasteboardPaste:
+      capability = deliveryCapability
+    }
+    return FocusedTextTarget(
       element: element,
       processIdentifier: processIdentifier,
       applicationName: applicationName,
@@ -156,7 +195,7 @@ public final class FocusedTextTarget:
       role: role,
       supportsMultilineText: supportsMultilineText,
       selectedRange: selectedRange,
-      deliveryCapability: .finalOnly
+      deliveryCapability: capability
     )
   }
 }
@@ -169,13 +208,65 @@ public protocol FocusedTextTargeting: Sendable {
 public struct AccessibilityFocusedTextTargeting:
   FocusedTextTargeting
 {
-  public init() {}
+  /// Chromium-based engines such as Notion build no Accessibility tree until a
+  /// client requests one, so a bare query reports no focused element at all.
+  private static let manualAccessibilityAttribute =
+    "AXManualAccessibility"
+
+  /// Bounds how long capture waits for a lazily built tree to materialize.
+  /// Physical measurement showed Notion resolves within one attempt after
+  /// activation, so the budget stays small on the session-start path.
+  static let activationAttemptCount = 8
+  private static let activationAttemptDelaySeconds: TimeInterval = 0.25
+
+  private let resolveFocusedElement: @Sendable () -> AXUIElement?
+  private let frontmostProcessIdentifier: @Sendable () -> pid_t?
+  private let requestAccessibilityActivation: @Sendable (pid_t) -> Void
+  private let pauseBetweenActivationAttempts: @Sendable (TimeInterval) -> Void
+
+  public init() {
+    resolveFocusedElement = { Self.firstFocusedElement() }
+    frontmostProcessIdentifier = {
+      NSWorkspace.shared.frontmostApplication?.processIdentifier
+    }
+    requestAccessibilityActivation = { processIdentifier in
+      let applicationElement = AXUIElementCreateApplication(
+        processIdentifier
+      )
+      AXUIElementSetAttributeValue(
+        applicationElement,
+        Self.manualAccessibilityAttribute as CFString,
+        kCFBooleanTrue
+      )
+    }
+    pauseBetweenActivationAttempts = { seconds in
+      Thread.sleep(forTimeInterval: seconds)
+    }
+  }
+
+  init(
+    resolveFocusedElement: @escaping @Sendable () -> AXUIElement?,
+    frontmostProcessIdentifier: @escaping @Sendable () -> pid_t?,
+    requestAccessibilityActivation:
+      @escaping @Sendable (pid_t) -> Void,
+    pauseBetweenActivationAttempts:
+      @escaping @Sendable (TimeInterval) -> Void
+  ) {
+    self.resolveFocusedElement = resolveFocusedElement
+    self.frontmostProcessIdentifier = frontmostProcessIdentifier
+    self.requestAccessibilityActivation =
+      requestAccessibilityActivation
+    self.pauseBetweenActivationAttempts =
+      pauseBetweenActivationAttempts
+  }
 
   public func capture() throws -> FocusedTextTarget {
     guard AccessibilityPermission.isTrusted else {
       throw TranscriptionFailure.noFocusedTextField
     }
-    guard let element = focusedElement() else {
+    guard
+      let element = focusedElementWithActivationRequest()
+    else {
       throw TranscriptionFailure.noFocusedTextField
     }
     if attribute(
@@ -234,21 +325,25 @@ public struct AccessibilityFocusedTextTargeting:
       )
     } else {
       var isSettable = DarwinBoolean(false)
-      guard
+      let selectedTextSettable =
         AXUIElementIsAttributeSettable(
           element,
           kAXSelectedTextAttribute as CFString,
           &isSettable
-        ) == .success,
-        isSettable.boolValue
-      else {
-        throw TranscriptionFailure.noFocusedTextField
+        ) == .success && isSettable.boolValue
+      if selectedTextSettable {
+        deliveryCapability =
+          liveCompositionAnchor(from: element).map {
+            FocusedTextDeliveryCapability
+              .liveComposition(anchor: $0)
+          } ?? .finalOnly
+      } else {
+        // The focused editor exposes no settable Accessibility text (Electron,
+        // GPUI, non-allowlisted terminals). Fall back to pasteboard paste so
+        // dictation still lands, instead of failing the session.
+        deliveryCapability =
+          FocusedTextDeliveryPolicy.pasteboardFallbackCapability()
       }
-      deliveryCapability =
-        liveCompositionAnchor(from: element).map {
-          FocusedTextDeliveryCapability
-            .liveComposition(anchor: $0)
-        } ?? .finalOnly
     }
 
     return FocusedTextTarget(
@@ -270,7 +365,7 @@ public struct AccessibilityFocusedTextTargeting:
   public func isStillFocused(
     _ target: FocusedTextTarget
   ) -> Bool {
-    guard let current = focusedElement() else {
+    guard let current = Self.firstFocusedElement() else {
       return false
     }
     var processIdentifier: pid_t = 0
@@ -287,7 +382,7 @@ public struct AccessibilityFocusedTextTargeting:
   }
 
   public func focusedCaretPoint() -> CGPoint? {
-    guard let element = focusedElement() else {
+    guard let element = Self.firstFocusedElement() else {
       return nil
     }
     guard
@@ -342,7 +437,28 @@ public struct AccessibilityFocusedTextTargeting:
     )
   }
 
-  private func focusedElement() -> AXUIElement? {
+  /// Resolves the focused element, once asking Electron-style engines to
+  /// build their tree when the plain query finds nothing.
+  func focusedElementWithActivationRequest() -> AXUIElement? {
+    if let element = resolveFocusedElement() {
+      return element
+    }
+    guard let processIdentifier = frontmostProcessIdentifier() else {
+      return nil
+    }
+    requestAccessibilityActivation(processIdentifier)
+    for _ in 0..<Self.activationAttemptCount {
+      pauseBetweenActivationAttempts(
+        Self.activationAttemptDelaySeconds
+      )
+      if let element = resolveFocusedElement() {
+        return element
+      }
+    }
+    return nil
+  }
+
+  private static func firstFocusedElement() -> AXUIElement? {
     if let application =
       NSWorkspace.shared.frontmostApplication
     {
@@ -360,7 +476,7 @@ public struct AccessibilityFocusedTextTargeting:
     )
   }
 
-  private func focusedElement(
+  private static func focusedElement(
     from owner: AXUIElement
   ) -> AXUIElement? {
     var value: CFTypeRef?
