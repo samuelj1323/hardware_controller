@@ -82,6 +82,59 @@ struct FocusedTextTargetTests {
     )
   }
 
+  /// The allowlisted Electron editor routes to pasteboard paste because its
+  /// Chromium build silently drops synthesized Unicode foreground events.
+  @Test
+  func electronEditorRoutesToPasteboardPaste() {
+    let metadata = FocusedTextTargetMetadata(
+      applicationBundleIdentifier: "notion.id",
+      role: kAXTextAreaRole as String,
+      roleDescription: "text area",
+      description: nil,
+      identifier: nil,
+      contextLabels: [],
+      contextRoles: ["AXWebArea"]
+    )
+
+    #expect(FocusedTextDeliveryPolicy.isElectronEditor(metadata))
+  }
+
+  /// Browser web content keeps its buffered foreground delivery so no
+  /// currently working target changes behavior.
+  @Test
+  func browserWebContentIsNotAnElectronEditor() {
+    let chromePageField = FocusedTextTargetMetadata(
+      applicationBundleIdentifier: "com.google.Chrome",
+      role: kAXTextAreaRole as String,
+      roleDescription: "text area",
+      description: nil,
+      identifier: nil,
+      contextLabels: [],
+      contextRoles: ["AXWebArea"]
+    )
+    let unknownBundle = FocusedTextTargetMetadata(
+      applicationBundleIdentifier: nil,
+      role: kAXTextAreaRole as String,
+      roleDescription: "text area",
+      description: nil,
+      identifier: nil,
+      contextLabels: [],
+      contextRoles: ["AXWebArea"]
+    )
+
+    #expect(
+      !FocusedTextDeliveryPolicy.isElectronEditor(chromePageField)
+    )
+    #expect(
+      !FocusedTextDeliveryPolicy.isElectronEditor(unknownBundle)
+    )
+    #expect(
+      FocusedTextDeliveryPolicy.bufferedEventDestination(
+        for: chromePageField
+      ) == .focusedForeground
+    )
+  }
+
   /// Both buffered transports emit once at finalization; interactive
   /// Accessibility paths deliver incrementally.
   @Test

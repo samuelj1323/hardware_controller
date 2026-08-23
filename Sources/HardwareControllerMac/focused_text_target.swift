@@ -79,6 +79,30 @@ enum FocusedTextDeliveryPolicy {
   // This raw role keeps web-content detection available before macOS 26.
   private static let webAreaRole = "AXWebArea"
 
+  /// Electron editors physically verified to drop synthesized keycode-0
+  /// Unicode foreground events while accepting real Command-V pastes. The
+  /// list stays conservative and grows only with physical verification,
+  /// matching the terminal allowlist precedent.
+  private static let electronEditorBundleIdentifiers: Set<String> = [
+    "notion.id"
+  ]
+
+  /// Identifies allowlisted Electron editors that must receive pasteboard
+  /// paste instead of buffered foreground events.
+  static func isElectronEditor(
+    _ metadata: FocusedTextTargetMetadata
+  ) -> Bool {
+    guard
+      let bundleIdentifier =
+        metadata.applicationBundleIdentifier
+    else {
+      return false
+    }
+    return electronEditorBundleIdentifiers.contains(
+      bundleIdentifier
+    )
+  }
+
   /// Resolves buffered event routing from semantic target evidence.
   static func bufferedEventDestination(
     for metadata: FocusedTextTargetMetadata
@@ -308,7 +332,12 @@ public struct AccessibilityFocusedTextTargeting:
       contextRoles: context.roles
     )
     let deliveryCapability: FocusedTextDeliveryCapability
-    if let destination =
+    if FocusedTextDeliveryPolicy.isElectronEditor(metadata) {
+      // Allowlisted Electron editors drop synthesized Unicode events, so
+      // deliver the finalized transcript as a real Command-V paste.
+      deliveryCapability =
+        FocusedTextDeliveryPolicy.pasteboardFallbackCapability()
+    } else if let destination =
       FocusedTextDeliveryPolicy.bufferedEventDestination(
         for: metadata
       )
@@ -354,9 +383,10 @@ public struct AccessibilityFocusedTextTargeting:
       role: metadata.role,
       supportsMultilineText:
         metadata.role == kAXTextAreaRole as String
-        && FocusedTextDeliveryPolicy.bufferedEventDestination(
-          for: metadata
-        ) == nil,
+        && (FocusedTextDeliveryPolicy.isElectronEditor(metadata)
+          || FocusedTextDeliveryPolicy.bufferedEventDestination(
+            for: metadata
+          ) == nil),
       selectedRange: selectedTextRange(from: element),
       deliveryCapability: deliveryCapability
     )
