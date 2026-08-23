@@ -555,11 +555,6 @@ extension TranscriptionPhase: DictationPhasePresenting {
       StudioDesign.warning
     }
   }
-
-  var isActive: Bool {
-    [.preparing, .listening, .finalizing, .canceling]
-      .contains(self)
-  }
 }
 
 extension TranscriptionFailure {
@@ -648,10 +643,6 @@ extension LocalAIDictationPhase: DictationPhasePresenting {
     case .canceling, .failed:
       StudioDesign.warning
     }
-  }
-
-  var isActive: Bool {
-    ![.idle, .completed, .failed].contains(self)
   }
 }
 

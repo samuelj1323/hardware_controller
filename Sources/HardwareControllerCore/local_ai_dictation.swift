@@ -334,6 +334,17 @@ public enum LocalAIDictationPhase: String, Equatable, Sendable {
   case canceling
   case completed
   case failed
+
+  /// Reports whether the phase represents unfinished process work.
+  public var isActive: Bool {
+    switch self {
+    case .preparing, .listening, .finalizing, .refining,
+      .validating, .delivering, .canceling:
+      true
+    case .idle, .completed, .failed:
+      false
+    }
+  }
 }
 
 public enum LocalAIDictationFailure: Error, Equatable, Sendable {
