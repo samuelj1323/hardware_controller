@@ -72,6 +72,35 @@ struct FocusedTextTargetTests {
     )
   }
 
+  /// A focused editor without settable Accessibility text falls back to
+  /// pasteboard paste, the transport custom text engines (Zed) accept.
+  @Test
+  func nonSettableFieldFallsBackToPasteboardPaste() {
+    #expect(
+      FocusedTextDeliveryPolicy.pasteboardFallbackCapability()
+        == .pasteboardPaste
+    )
+  }
+
+  /// Both buffered transports emit once at finalization; interactive
+  /// Accessibility paths deliver incrementally.
+  @Test
+  func bufferedTransportsDeferUntilFinalization() {
+    #expect(FocusedTextDeliveryCapability.pasteboardPaste.buffersUntilFinalization)
+    #expect(
+      FocusedTextDeliveryCapability.bufferedEvent(
+        anchor: FocusedTextRange(location: 0, length: 0),
+        destination: .focusedForeground
+      ).buffersUntilFinalization
+    )
+    #expect(!FocusedTextDeliveryCapability.finalOnly.buffersUntilFinalization)
+    #expect(
+      !FocusedTextDeliveryCapability.liveComposition(
+        anchor: FocusedTextRange(location: 0, length: 0)
+      ).buffersUntilFinalization
+    )
+  }
+
   @Test
   func convertsAccessibilityBoundsToAppKitCoordinates() {
     let point = AccessibilityCaretGeometry.appKitPoint(
