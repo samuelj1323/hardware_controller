@@ -365,7 +365,7 @@ public struct AdaptiveFocusedTextInserter:
       any UnicodeTextEventPosting,
     pasteboardWriter:
       any PasteboardTextWriting =
-        CoreGraphicsPasteboardTextWriter()
+      CoreGraphicsPasteboardTextWriter()
   ) {
     self.accessibility = accessibility
     self.eventPoster = eventPoster

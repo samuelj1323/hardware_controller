@@ -57,7 +57,7 @@ distribution scope:
 | Check | Required evidence |
 | --- | --- |
 | Physical Dictation handoff | Switch between Local and Local AI Dictation, disconnect while active, replace the Profile, sleep/wake, and confirm one cleanup per session. |
-| External applications | Exercise native live fields, web fields, Terminal, Cursor terminal, focus changes, caret changes, and secure-field rejection with both Dictation Actions. |
+| External applications | Exercise native live fields, web fields, Electron (Notion) via `AXManualAccessibility` activation, pasteboard-fallback editors, Terminal, Cursor terminal, focus changes, caret changes, and secure-field rejection with both Dictation Actions. |
 | Lower-tier Apple silicon | Measure Apple and recommended Ollama quality, cold/warm latency, and memory on the lowest intended supported Mac. |
 | External microphone | Sustain capture from a distinct app-selected input without changing the system default. |
 | macOS 15–25 | Run permissions, legacy recognition, insertion, and lifecycle acceptance; Local AI must use Ollama because Apple Foundation Models require macOS 26. |

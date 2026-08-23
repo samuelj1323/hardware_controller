@@ -208,13 +208,65 @@ public protocol FocusedTextTargeting: Sendable {
 public struct AccessibilityFocusedTextTargeting:
   FocusedTextTargeting
 {
-  public init() {}
+  /// Chromium-based engines such as Notion build no Accessibility tree until a
+  /// client requests one, so a bare query reports no focused element at all.
+  private static let manualAccessibilityAttribute =
+    "AXManualAccessibility"
+
+  /// Bounds how long capture waits for a lazily built tree to materialize.
+  /// Physical measurement showed Notion resolves within one attempt after
+  /// activation, so the budget stays small on the session-start path.
+  static let activationAttemptCount = 8
+  private static let activationAttemptDelaySeconds: TimeInterval = 0.25
+
+  private let resolveFocusedElement: @Sendable () -> AXUIElement?
+  private let frontmostProcessIdentifier: @Sendable () -> pid_t?
+  private let requestAccessibilityActivation: @Sendable (pid_t) -> Void
+  private let pauseBetweenActivationAttempts: @Sendable (TimeInterval) -> Void
+
+  public init() {
+    resolveFocusedElement = { Self.firstFocusedElement() }
+    frontmostProcessIdentifier = {
+      NSWorkspace.shared.frontmostApplication?.processIdentifier
+    }
+    requestAccessibilityActivation = { processIdentifier in
+      let applicationElement = AXUIElementCreateApplication(
+        processIdentifier
+      )
+      AXUIElementSetAttributeValue(
+        applicationElement,
+        Self.manualAccessibilityAttribute as CFString,
+        kCFBooleanTrue
+      )
+    }
+    pauseBetweenActivationAttempts = { seconds in
+      Thread.sleep(forTimeInterval: seconds)
+    }
+  }
+
+  init(
+    resolveFocusedElement: @escaping @Sendable () -> AXUIElement?,
+    frontmostProcessIdentifier: @escaping @Sendable () -> pid_t?,
+    requestAccessibilityActivation:
+      @escaping @Sendable (pid_t) -> Void,
+    pauseBetweenActivationAttempts:
+      @escaping @Sendable (TimeInterval) -> Void
+  ) {
+    self.resolveFocusedElement = resolveFocusedElement
+    self.frontmostProcessIdentifier = frontmostProcessIdentifier
+    self.requestAccessibilityActivation =
+      requestAccessibilityActivation
+    self.pauseBetweenActivationAttempts =
+      pauseBetweenActivationAttempts
+  }
 
   public func capture() throws -> FocusedTextTarget {
     guard AccessibilityPermission.isTrusted else {
       throw TranscriptionFailure.noFocusedTextField
     }
-    guard let element = focusedElement() else {
+    guard
+      let element = focusedElementWithActivationRequest()
+    else {
       throw TranscriptionFailure.noFocusedTextField
     }
     if attribute(
@@ -313,7 +365,7 @@ public struct AccessibilityFocusedTextTargeting:
   public func isStillFocused(
     _ target: FocusedTextTarget
   ) -> Bool {
-    guard let current = focusedElement() else {
+    guard let current = Self.firstFocusedElement() else {
       return false
     }
     var processIdentifier: pid_t = 0
@@ -330,7 +382,7 @@ public struct AccessibilityFocusedTextTargeting:
   }
 
   public func focusedCaretPoint() -> CGPoint? {
-    guard let element = focusedElement() else {
+    guard let element = Self.firstFocusedElement() else {
       return nil
     }
     guard
@@ -385,7 +437,28 @@ public struct AccessibilityFocusedTextTargeting:
     )
   }
 
-  private func focusedElement() -> AXUIElement? {
+  /// Resolves the focused element, once asking Electron-style engines to
+  /// build their tree when the plain query finds nothing.
+  func focusedElementWithActivationRequest() -> AXUIElement? {
+    if let element = resolveFocusedElement() {
+      return element
+    }
+    guard let processIdentifier = frontmostProcessIdentifier() else {
+      return nil
+    }
+    requestAccessibilityActivation(processIdentifier)
+    for _ in 0..<Self.activationAttemptCount {
+      pauseBetweenActivationAttempts(
+        Self.activationAttemptDelaySeconds
+      )
+      if let element = resolveFocusedElement() {
+        return element
+      }
+    }
+    return nil
+  }
+
+  private static func firstFocusedElement() -> AXUIElement? {
     if let application =
       NSWorkspace.shared.frontmostApplication
     {
@@ -403,7 +476,7 @@ public struct AccessibilityFocusedTextTargeting:
     )
   }
 
-  private func focusedElement(
+  private static func focusedElement(
     from owner: AXUIElement
   ) -> AXUIElement? {
     var value: CFTypeRef?
