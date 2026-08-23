@@ -20,7 +20,9 @@ final class AppModel {
   @ObservationIgnored private let transcriptionIndicator =
     TranscriptionIndicatorController()
   @ObservationIgnored private var startTask: Task<Void, Never>?
-  @ObservationIgnored private var intentTask: Task<Void, Never>?
+  /// Queued user-intent tasks in submission order. Each task awaits its
+  /// predecessor, so cancelling every entry drops the whole pending chain.
+  @ObservationIgnored private var intentTasks: [Task<Void, Never>] = []
   @ObservationIgnored private var providerTestTask: Task<Void, Never>?
   @ObservationIgnored private var isStarted = false
 
@@ -186,8 +188,9 @@ final class AppModel {
     !hasDictationAction
       && activeBindings.contains { binding in
         binding.action.kind == .keyboardShortcut
-          && binding.action.shortcut?.modifiers
-            .isSuperset(of: [.control, .option]) == true
+          && (binding.action.shortcut?.modifiers.isSuperset(
+            of: [.control, .option]
+          ) ?? false)
       }
   }
 
@@ -233,17 +236,8 @@ final class AppModel {
   }
 
   var isTranscriptionActive: Bool {
-    [.preparing, .listening, .finalizing, .canceling]
-      .contains(transcriptionSnapshot.phase)
-      || [
-        .preparing,
-        .listening,
-        .finalizing,
-        .refining,
-        .validating,
-        .delivering,
-        .canceling,
-      ].contains(localAIDictationSnapshot.phase)
+    transcriptionSnapshot.phase.isActive
+      || localAIDictationSnapshot.phase.isActive
   }
 
   var latencyText: String? {
@@ -272,7 +266,7 @@ final class AppModel {
       guard !Task.isCancelled else {
         return
       }
-      await runtime.start { [weak self] snapshot in
+      await runtime.start { snapshot in
         Task { @MainActor [weak self] in
           self?.applicationSnapshot = snapshot
           self?.refreshTranscriptionIndicator()
@@ -282,6 +276,9 @@ final class AppModel {
   }
 
   /// Stops presentation and waits for all process cleanup.
+  ///
+  /// Cancels every queued user intent so teardown never executes stale
+  /// UI commands against a runtime that is already releasing resources.
   func stop() async {
     guard isStarted else {
       return
@@ -289,13 +286,18 @@ final class AppModel {
     isStarted = false
     transcriptionIndicator.stop()
     startTask?.cancel()
+    providerTestTask?.cancel()
+    for task in intentTasks {
+      task.cancel()
+    }
     await startTask?.value
     startTask = nil
-    providerTestTask?.cancel()
     await providerTestTask?.value
     providerTestTask = nil
-    await intentTask?.value
-    intentTask = nil
+    for task in intentTasks {
+      await task.value
+    }
+    intentTasks = []
     await runtime.stop()
   }
 
@@ -336,12 +338,7 @@ final class AppModel {
     activeProfile.binding(
       for: controlID,
       matching: device
-    )
-      ?? Binding(
-        controlID: controlID,
-        interactionMode: .momentary,
-        action: .noAction
-      )
+    ) ?? inactiveBinding(for: controlID)
   }
 
   /// Returns one Profile setup Binding or its conservative default.
@@ -355,11 +352,16 @@ final class AppModel {
         $0.id == configurationID
       }?
       .binding(for: controlID)
-      ?? Binding(
-        controlID: controlID,
-        interactionMode: .momentary,
-        action: .noAction
-      )
+      ?? inactiveBinding(for: controlID)
+  }
+
+  /// Returns the conservative default for an unconfigured Binding.
+  private func inactiveBinding(for controlID: ControlID) -> Binding {
+    Binding(
+      controlID: controlID,
+      interactionMode: .momentary,
+      action: .noAction
+    )
   }
 
   /// Returns every Binding in the active work mode.
@@ -655,18 +657,17 @@ final class AppModel {
     guard transcriptionSnapshot.hasRecoverableTranscript else {
       return
     }
-    let pasteboard = NSPasteboard.general
-    pasteboard.clearContents()
-    pasteboard.setString(
-      transcriptionSnapshot.finalText,
-      forType: .string
-    )
+    copyToPasteboard(transcriptionSnapshot.finalText)
   }
 
   /// Copies the retained raw or refined AI result after explicit user action.
   func copyLocalAITranscript(refined: Bool) {
     let snapshot = localAIDictationSnapshot
-    let text = refined ? snapshot.refinedText : snapshot.rawText
+    copyToPasteboard(refined ? snapshot.refinedText : snapshot.rawText)
+  }
+
+  /// Places non-empty text on the general pasteboard.
+  private func copyToPasteboard(_ text: String) {
     guard !text.isEmpty else {
       return
     }
@@ -702,7 +703,9 @@ final class AppModel {
     /// into release builds.
     func drainPendingIntents() async {
       await startTask?.value
-      await intentTask?.value
+      for task in intentTasks {
+        await task.value
+      }
     }
   #endif
 
@@ -714,8 +717,8 @@ final class AppModel {
       return
     }
     let applicationStartTask = startTask
-    let previousTask = intentTask
-    intentTask = Task {
+    let previousTask = intentTasks.last
+    let task = Task {
       await applicationStartTask?.value
       await previousTask?.value
       guard !Task.isCancelled else {
@@ -723,6 +726,7 @@ final class AppModel {
       }
       await operation()
     }
+    intentTasks.append(task)
   }
 
   /// Maps transcription state into the cursor-adjacent presentation.

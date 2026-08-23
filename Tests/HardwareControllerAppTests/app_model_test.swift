@@ -112,6 +112,22 @@ struct AppModelTests {
 
     #expect(model.envelope == envelope)
   }
+
+  /// Drops queued user intents on stop instead of executing them.
+  @Test
+  func stopCancelsQueuedUserIntents() async throws {
+    let model = AppModel(
+      arguments: ["HardwareController", "--demo"],
+      profileStore: FailingProfileStore()
+    )
+    model.start()
+
+    model.setAction(.keyboardShortcut, for: .left)
+    await model.stop()
+
+    #expect(model.binding(for: .left).action == .noAction)
+    #expect(model.lastError == nil)
+  }
 }
 
 private struct FailingProfileStore: ProfilePersisting {
