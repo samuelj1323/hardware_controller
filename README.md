@@ -95,6 +95,17 @@ without explicit approval for that exact version. The intentionally retained
 accepted-artifact evidence is in
 [release validation](docs/release_validation.md).
 
+## Interface style
+
+Quiet, native, and content-first. Surfaces are materials without borders;
+color is reserved for meaning: the green accent marks readiness, blue marks a
+live session or press, amber marks warnings. The device stage renders as flat
+monochrome tiles that respond to presses with depth and scale, not gloss.
+Each condition appears once: one status line answers "is it working," one
+setup card lists everything needing attention, one dictation card reports the
+live session. Components live in `design_system.swift`; do not introduce new
+tints, borders, or shadows outside it.
+
 ## First use
 
 1. Open the canonical Applications copy.

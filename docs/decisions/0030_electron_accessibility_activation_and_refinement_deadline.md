@@ -62,3 +62,26 @@ short transcripts. Every real session timed out and fell back to raw text.
   capture resolves; subsequent sessions hit the already-built tree.
 - Refined output now survives normal sessions; providers that exceed forty-five
   seconds still fall back to raw text by design.
+
+## Addendum (same day): Notion drops synthesized keystrokes; route it to pasteboard paste
+
+Physical verification of the installed build against live Local Dictation
+showed capture, focus revalidation, caret-anchor revalidation, and event
+posting all succeeding while Notion received nothing: its Chromium build
+silently discarded synthesized keycode-0 Unicode foreground events. Manual
+Command-V pastes inserted text in the same session, and the morning probe that
+landed text had run while Chromium's freshly activated accessibility pipeline
+was still warm, masking the drop.
+
+| Delivery for allowlisted Electron editors | Buffered foreground Unicode events | Pasteboard paste |
+| --- | --- | --- |
+| Reaches Notion (measured) | No. | Yes. |
+| Needs no Accessibility element at delivery | n/a. | Yes. |
+| Preserves browser web-content routing | Yes. | Yes; browsers are not allowlisted. |
+| Clipboard churn | None. | Brief, with snapshot restore per 0028. |
+
+Decision: add a conservative bundle allowlist of physically verified Electron
+editors starting with `notion.id`; capture routes those targets to
+`pasteboardPaste` before any other capability, and marks them multiline-capable
+so Nearby context keeps working. The list grows only with physical evidence,
+matching the terminal allowlist precedent.

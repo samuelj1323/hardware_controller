@@ -69,7 +69,9 @@ restrained section.
 
 The window remembers size within a supported range, never requires horizontal
 scrolling, and uses native materials sparingly. It should not imitate the
-physical pedal with photorealistic skeuomorphism.
+physical pedal with photorealistic skeuomorphism; the device stage renders as
+flat monochrome tiles that answer presses with depth and scale, reserving
+color for active and blocked states.
 The standard macOS window controls sit in a distinct native title bar. App
 content begins below the title bar and never renders behind those controls.
 

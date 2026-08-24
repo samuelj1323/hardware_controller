@@ -119,62 +119,6 @@ extension View {
   }
 }
 
-/// A tinted advisory card: icon badge, title, detail, and a trailing action
-/// slot. The default tint is the warning color used by every current notice.
-struct NoticeCard<Trailing: View>: View {
-  let systemImage: String
-  var tint: Color = StudioDesign.warning
-  let title: String
-  let detail: String
-  @ViewBuilder var trailing: () -> Trailing
-
-  var body: some View {
-    HStack(spacing: 14) {
-      IconBadge(systemImage: systemImage, tint: tint)
-
-      VStack(alignment: .leading, spacing: 3) {
-        Text(title).studioCardTitle()
-        Text(detail).studioCardDetail()
-      }
-
-      Spacer(minLength: 12)
-
-      trailing()
-    }
-    .padding(15)
-    .background(
-      tint.opacity(0.07),
-      in: RoundedRectangle(
-        cornerRadius: StudioDesign.compactCornerRadius,
-        style: .continuous
-      )
-    )
-    .overlay {
-      RoundedRectangle(
-        cornerRadius: StudioDesign.compactCornerRadius,
-        style: .continuous
-      )
-      .strokeBorder(tint.opacity(0.20))
-    }
-  }
-}
-
-extension NoticeCard where Trailing == EmptyView {
-  init(
-    systemImage: String,
-    tint: Color = StudioDesign.warning,
-    title: String,
-    detail: String
-  ) {
-    self.init(
-      systemImage: systemImage,
-      tint: tint,
-      title: title,
-      detail: detail
-    ) { EmptyView() }
-  }
-}
-
 /// The presentation contract a dictation phase supplies to `StatusCard`.
 protocol DictationPhasePresenting {
   var displayTitle: String { get }
