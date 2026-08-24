@@ -3,6 +3,9 @@ import HardwareControllerCore
 import HardwareControllerMac
 import SwiftUI
 
+/// The Controller destination: one status line, a single setup card when
+/// something needs attention, the live device stage, dictation status, and
+/// the binding editor.
 struct ControllerView: View {
   let model: AppModel
   let manageProfiles: () -> Void
@@ -14,7 +17,7 @@ struct ControllerView: View {
 
       ScrollView {
         VStack(spacing: 18) {
-          header
+          statusLine
 
           if let notice = model.recoveryNotice ?? model.lastError {
             NoticeBanner(
@@ -23,89 +26,7 @@ struct ControllerView: View {
             )
           }
 
-          if let message = model.hardwareInputMessage {
-            NoticeCard(
-              systemImage: "cable.connector.slash",
-              title: "Controller unavailable",
-              detail: message
-            ) {
-              Button("Retry", action: model.retryHardwareInput)
-                .buttonStyle(.borderedProminent)
-            }
-          }
-
-          if model.requiresInstallation {
-            NoticeCard(
-              systemImage: "arrow.down.app.fill",
-              title: "Install before using",
-              detail:
-                "This copy is running from a disk image. Drag Hardware Controller to Applications, quit this copy, eject the disk image, and reopen the installed app."
-            ) {
-              Button("Show Installer", action: model.revealInstaller)
-                .buttonStyle(.borderedProminent)
-            }
-          }
-
-          if !model.accessibilityTrusted && !model.requiresInstallation {
-            NoticeCard(
-              systemImage: "hand.raised.fill",
-              title: "Allow focused-app control",
-              detail:
-                "Accessibility lets Hardware Controller insert local text and send your chosen shortcuts. Only the optional Local AI nearby-text setting reads a bounded window from the selected nonsecure field. The app never monitors your keystrokes."
-            ) {
-              Button("Open Settings") {
-                model.requestAccessibility()
-                model.openAccessibilitySettings()
-              }
-              .buttonStyle(.borderedProminent)
-            }
-          }
-
-          if model.hasDictationAction
-            && model.microphonePermission != .authorized
-            && !model.requiresInstallation
-          {
-            NoticeCard(
-              systemImage: "mic.fill",
-              title: "Allow microphone access",
-              detail:
-                "Hardware Controller needs the microphone only while a Local Dictation control is active."
-            ) {
-              PermissionActionButton(
-                status: model.microphonePermission,
-                request: model.requestMicrophone,
-                openSettings: model.openMicrophoneSettings
-              )
-            }
-          }
-
-          if model.hasDictationAction
-            && LegacySpeechPermission.isRequired
-            && model.speechRecognitionPermission != .authorized
-            && !model.requiresInstallation
-          {
-            NoticeCard(
-              systemImage: "waveform",
-              title: "Allow speech recognition",
-              detail:
-                "macOS 15–25 requires Speech Recognition access for Apple's on-device recognizer."
-            ) {
-              PermissionActionButton(
-                status: model.speechRecognitionPermission,
-                request: model.requestSpeechRecognition,
-                openSettings: model.openSpeechRecognitionSettings
-              )
-            }
-          }
-
-          if model.actionDispatchFailed {
-            NoticeCard(
-              systemImage: "keyboard.badge.exclamationmark",
-              title: "Action could not start",
-              detail:
-                "The physical press was received, but the configured action could not be dispatched. Check the permission cards and try again."
-            )
-          }
+          SetupNoticeCard(model: model)
 
           if model.connectedDevices.isEmpty {
             ControlStageView(
@@ -123,25 +44,11 @@ struct ControllerView: View {
             }
           }
 
-          if model.hasLocalDictationAction
+          if model.hasLocalDictationAction || model.hasLocalAIAction
             || model.transcriptionSnapshot.phase != .idle
-          {
-            TranscriptionStatusView(model: model)
-          }
-
-          if model.hasLocalAIAction
             || model.localAIDictationSnapshot.phase != .idle
           {
-            LocalAITranscriptionStatusView(model: model)
-          }
-
-          if model.hasLegacyDictationShortcut {
-            NoticeCard(
-              systemImage: "arrow.triangle.2.circlepath",
-              title: "Switch this control to Local Dictation",
-              detail:
-                "A Control–Option keyboard shortcut is still selected. That asks macOS to handle the key command; it does not use Hardware Controller's local transcription. Change the control's Action below to Local Dictation."
-            )
+            DictationStatusView(model: model)
           }
 
           ForEach(
@@ -164,8 +71,6 @@ struct ControllerView: View {
               )
             }
           }
-
-          footer
         }
         .padding(26)
         .frame(maxWidth: 980)
@@ -177,42 +82,27 @@ struct ControllerView: View {
     .tint(StudioDesign.accent)
   }
 
-  private var header: some View {
-    HStack(spacing: 14) {
-      Text("Hardware Controller")
-        .font(.system(.title2, design: .default, weight: .semibold))
-
-      Spacer()
-
-      Picker(
-        "Active Profile",
-        selection: Binding(
-          get: { model.envelope.activeProfileID },
-          set: { model.activateProfile(id: $0) }
-        )
-      ) {
-        ForEach(model.profiles) { profile in
-          Text(profile.name).tag(profile.id)
-        }
-      }
-      .pickerStyle(.menu)
-      .fixedSize()
-
-      Button("Manage") {
-        manageProfiles()
-      }
-      .buttonStyle(.borderless)
-      .help("Manage Profiles")
-
+  /// One quiet line answering "is it working": state pill plus dispatch
+  /// latency. Replaces the former header block and footer.
+  private var statusLine: some View {
+    HStack(spacing: 12) {
       StatusPill(
         title: headerStatus.title,
         systemImage: headerStatus.systemImage,
         color: headerStatus.color
       )
+
+      Spacer()
+
+      if let latency = model.latencyText {
+        Label("\(latency) input dispatch", systemImage: "bolt.fill")
+          .font(.system(.caption2, weight: .medium))
+          .foregroundStyle(.tertiary)
+      }
     }
   }
 
-  /// The single data-driven header status, in strict precedence order.
+  /// The single data-driven status, in strict precedence order.
   private var headerStatus: (title: String, systemImage: String, color: Color) {
     if model.isDemoMode {
       ("Demo input", "sparkles", StudioDesign.activeBlue)
@@ -236,29 +126,191 @@ struct ControllerView: View {
       ("Controller disconnected", "cable.connector.slash", Color.secondary)
     }
   }
+}
 
-  private var footer: some View {
-    HStack {
-      Label("Local only", systemImage: "lock.fill")
+/// Every blocking or advisory condition as rows of one card, so broken
+/// states read as a checklist instead of a stack of tinted slabs.
+private struct SetupNoticeCard: View {
+  let model: AppModel
 
-      Spacer()
-
-      if let latency = model.latencyText {
-        Label(
-          "\(latency) input dispatch",
-          systemImage: "bolt.fill"
-        )
-      }
-    }
-    .font(
-      .system(
-        .caption2,
-        design: .default,
-        weight: .medium
+  /// One advisory condition plus the action that resolves it.
+  private struct Row: Identifiable {
+    enum Action {
+      case none
+      case retryHardware
+      case showInstaller
+      case openAccessibility
+      case requestPermission(
+        status: PermissionStatus,
+        request: () -> Void,
+        openSettings: () -> Void
       )
-    )
-    .foregroundStyle(.tertiary)
-    .padding(.horizontal, 4)
+    }
+
+    let id: String
+    let systemImage: String
+    let tint: Color
+    let title: String
+    let detail: String
+    var action: Action = .none
+  }
+
+  var body: some View {
+    if !rows.isEmpty {
+      VStack(spacing: 0) {
+        ForEach(Array(rows.enumerated()), id: \.element.id) {
+          index, row in
+          if index > 0 {
+            Divider().padding(.horizontal, 16)
+          }
+          rowView(row)
+        }
+      }
+      .padding(.vertical, 6)
+      .studioCard()
+    }
+  }
+
+  private var rows: [Row] {
+    var resolved: [Row] = []
+    if let message = model.hardwareInputMessage {
+      resolved.append(
+        Row(
+          id: "hardware", systemImage: "cable.connector.slash",
+          tint: .secondary, title: "Controller unavailable", detail: message,
+          action: .retryHardware
+        )
+      )
+    }
+    if model.requiresInstallation {
+      resolved.append(
+        Row(
+          id: "install", systemImage: "arrow.down.app.fill",
+          tint: .secondary, title: "Install before using",
+          detail:
+            "Drag Hardware Controller to Applications, quit this copy, eject the disk image, and reopen the installed app.",
+          action: .showInstaller
+        )
+      )
+    }
+    if !model.accessibilityTrusted && !model.requiresInstallation {
+      resolved.append(
+        Row(
+          id: "accessibility", systemImage: "hand.raised.fill",
+          tint: StudioDesign.warning, title: "Allow focused-app control",
+          detail:
+            "Accessibility lets Hardware Controller insert local text and send your chosen shortcuts. It never monitors your keystrokes.",
+          action: .openAccessibility
+        )
+      )
+    }
+    if model.hasDictationAction
+      && model.microphonePermission != .authorized
+      && !model.requiresInstallation
+    {
+      resolved.append(
+        Row(
+          id: "microphone", systemImage: "mic.fill",
+          tint: StudioDesign.warning, title: "Allow microphone access",
+          detail:
+            "The microphone is used only while a Local Dictation control is active.",
+          action: .requestPermission(
+            status: model.microphonePermission,
+            request: model.requestMicrophone,
+            openSettings: model.openMicrophoneSettings
+          )
+        )
+      )
+    }
+    if model.hasDictationAction
+      && LegacySpeechPermission.isRequired
+      && model.speechRecognitionPermission != .authorized
+      && !model.requiresInstallation
+    {
+      resolved.append(
+        Row(
+          id: "speech", systemImage: "waveform",
+          tint: StudioDesign.warning, title: "Allow speech recognition",
+          detail:
+            "macOS 15–25 requires Speech Recognition access for Apple's on-device recognizer.",
+          action: .requestPermission(
+            status: model.speechRecognitionPermission,
+            request: model.requestSpeechRecognition,
+            openSettings: model.openSpeechRecognitionSettings
+          )
+        )
+      )
+    }
+    if model.actionDispatchFailed {
+      resolved.append(
+        Row(
+          id: "dispatch", systemImage: "keyboard.badge.exclamationmark",
+          tint: StudioDesign.warning, title: "Action could not start",
+          detail:
+            "The physical press was received, but the configured action could not be dispatched. Check the items above and try again."
+        )
+      )
+    }
+    if model.hasLegacyDictationShortcut {
+      resolved.append(
+        Row(
+          id: "legacy-shortcut", systemImage: "arrow.triangle.2.circlepath",
+          tint: StudioDesign.warning,
+          title: "Switch this control to Local Dictation",
+          detail:
+            "A Control–Option keyboard shortcut is still selected. That asks macOS to handle the key command; change the control's Action below to Local Dictation."
+        )
+      )
+    }
+    return resolved
+  }
+
+  @ViewBuilder
+  private func rowView(_ row: Row) -> some View {
+    HStack(spacing: 12) {
+      Image(systemName: row.systemImage)
+        .font(.system(size: 15, weight: .medium))
+        .foregroundStyle(row.tint)
+        .frame(width: 24)
+
+      VStack(alignment: .leading, spacing: 2) {
+        Text(row.title).studioCardTitle()
+        Text(row.detail)
+          .studioCardDetail()
+      }
+
+      Spacer(minLength: 12)
+
+      actionView(row.action)
+    }
+    .padding(.horizontal, 16)
+    .padding(.vertical, 10)
+  }
+
+  @ViewBuilder
+  private func actionView(_ action: Row.Action) -> some View {
+    switch action {
+    case .none:
+      EmptyView()
+    case .retryHardware:
+      Button("Retry", action: model.retryHardwareInput)
+        .buttonStyle(.borderedProminent)
+    case .showInstaller:
+      Button("Show Installer", action: model.revealInstaller)
+        .buttonStyle(.borderedProminent)
+    case .openAccessibility:
+      Button("Open Settings") {
+        model.requestAccessibility()
+        model.openAccessibilitySettings()
+      }
+      .buttonStyle(.borderedProminent)
+    case .requestPermission(let status, let request, let openSettings):
+      PermissionActionButton(
+        status: status,
+        request: request,
+        openSettings: openSettings
+      )
+    }
   }
 }
 
@@ -321,7 +373,7 @@ struct NoticeBanner: View {
 }
 
 /// The status-dependent Allow / Open Settings button shared by the microphone
-/// and speech-recognition permission notices.
+/// and speech-recognition setup rows.
 private struct PermissionActionButton: View {
   let status: PermissionStatus
   let request: () -> Void
@@ -339,20 +391,99 @@ private struct PermissionActionButton: View {
   }
 }
 
-private struct TranscriptionStatusView: View {
+/// The single dictation surface: whichever session is live takes the card;
+/// while idle it shows one ready line. The test field lives in the footer so
+/// Local Dictation can target this app directly.
+private struct DictationStatusView: View {
   let model: AppModel
   @State private var dictationSample = ""
 
-  private var snapshot: TranscriptionSnapshot {
-    model.transcriptionSnapshot
+  var body: some View {
+    if isAISessionLive {
+      aiCard
+    } else if isPlainSessionLive {
+      plainCard
+    } else {
+      idleCard
+    }
   }
 
-  var body: some View {
+  private var isPlainSessionLive: Bool {
+    model.transcriptionSnapshot.phase != .idle
+  }
+
+  private var isAISessionLive: Bool {
+    model.localAIDictationSnapshot.phase != .idle
+  }
+
+  private var idleDetail: String {
+    switch model.selectedLocalAIReadiness.state {
+    case .checking:
+      "Checking the selected local provider…"
+    case .unavailable(let detail):
+      detail
+    case .modelMissing(let name):
+      "Install \(name) in Ollama or choose another provider in Settings."
+    case .modelDigestChanged:
+      "The selected Ollama model changed. Approve it again in Settings."
+    case .ready:
+      model.hasLocalAIAction
+        ? "Ready. Hold an assigned control and speak; refinement runs locally."
+        : "Hold an assigned control and speak into any focused field."
+    }
+  }
+
+  /// Shared idle presentation so one quiet line covers both dictation kinds.
+  private var idleCard: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 14) {
+        Image(systemName: "waveform.badge.checkmark")
+          .font(.system(size: 22, weight: .medium))
+          .foregroundStyle(StudioDesign.accent)
+          .frame(width: 42, height: 42)
+          .background(
+            StudioDesign.accent.opacity(0.12),
+            in: RoundedRectangle(cornerRadius: 11)
+          )
+
+        VStack(alignment: .leading, spacing: 3) {
+          Text(dictationIdleTitle).studioCardTitle()
+          Text(idleDetail).studioCardDetail()
+        }
+
+        Spacer(minLength: 12)
+      }
+
+      if model.hasLocalDictationAction {
+        testField
+      }
+    }
+    .padding(15)
+    .studioCard()
+  }
+
+  private var dictationIdleTitle: String {
+    switch (
+      model.hasLocalDictationAction, model.hasLocalAIAction
+    ) {
+    case (true, true):
+      "Dictation ready"
+    case (true, false):
+      "Local Dictation ready"
+    case (false, true):
+      "Local AI Dictation ready"
+    case (false, false):
+      "Dictation"
+    }
+  }
+
+  @ViewBuilder
+  private var plainCard: some View {
+    let snapshot = model.transcriptionSnapshot
     StatusCard(
       phase: snapshot.phase,
-      target: snapshot.phase != .idle
-        ? snapshot.targetApplicationName : nil,
-      detail: statusDetail,
+      target: snapshot.targetApplicationName,
+      detail: plainDetail(snapshot),
       detailIsWarning: snapshot.phase == .failed
     ) {
       if snapshot.hasRecoverableTranscript {
@@ -363,83 +494,34 @@ private struct TranscriptionStatusView: View {
       }
     } footer: {
       // The focusable target lives with the live status so dictation
-      // inserts here naturally; the app otherwise inserts into whatever
-      // external field holds focus. Once a transcript completes it settles
-      // into a read-only display; tapping it returns to an editable field.
-      if model.hasLocalDictationAction {
-        if snapshot.phase == .completed, !dictationSample.isEmpty {
-          Text(dictationSample)
-            .font(.body)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(
-              .quaternary.opacity(0.4),
-              in: RoundedRectangle(
-                cornerRadius: 6,
-                style: .continuous
-              )
-            )
-            .textSelection(.enabled)
-            .accessibilityLabel("Dictation test result")
-            .onTapGesture { dictationSample = "" }
-        } else {
-          TextField(
-            "Focus here, then hold the Local Dictation control while you speak",
-            text: $dictationSample
+      // inserts here naturally; once a transcript completes it settles
+      // into a read-only display until tapped.
+      if snapshot.phase == .completed, !dictationSample.isEmpty {
+        Text(dictationSample)
+          .font(.body)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, 8)
+          .padding(.vertical, 6)
+          .background(
+            .quaternary.opacity(0.4),
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
           )
-          .textFieldStyle(.roundedBorder)
-          .accessibilityLabel("Dictation test field")
-        }
+          .textSelection(.enabled)
+          .accessibilityLabel("Dictation test result")
+          .onTapGesture { dictationSample = "" }
+      } else {
+        testField
       }
     }
   }
 
-  private var statusDetail: String {
-    if let failure = snapshot.failure {
-      return snapshot.hasRecoverableTranscript
-        ? "\(failure.recoveryMessage) Recognized text remains available to copy."
-        : failure.recoveryMessage
-    }
-    if !snapshot.volatileText.isEmpty {
-      return snapshot.volatileText
-    }
-    if !snapshot.finalText.isEmpty {
-      return snapshot.finalText
-    }
-    switch snapshot.phase {
-    case .idle:
-      return
-        "Click a text field in another app, then hold the assigned control while you speak."
-    case .preparing:
-      return "Preparing the on-device speech model…"
-    case .listening:
-      return "Listening locally. Release the control when finished."
-    case .finalizing:
-      return "Finishing the transcript and inserting final text…"
-    case .canceling:
-      return "Canceling this transcription…"
-    case .completed:
-      return "The local transcript was inserted successfully."
-    case .failed:
-      return "Local transcription could not finish."
-    }
-  }
-}
-
-private struct LocalAITranscriptionStatusView: View {
-  let model: AppModel
-
-  private var snapshot: LocalAIDictationSnapshot {
-    model.localAIDictationSnapshot
-  }
-
-  var body: some View {
+  @ViewBuilder
+  private var aiCard: some View {
+    let snapshot = model.localAIDictationSnapshot
     StatusCard(
       phase: snapshot.phase,
-      target: snapshot.phase != .idle
-        ? snapshot.targetApplicationName : nil,
-      detail: statusDetail,
+      target: snapshot.targetApplicationName,
+      detail: aiDetail(snapshot),
       detailIsWarning: snapshot.phase == .failed
     ) {
       if !snapshot.rawText.isEmpty {
@@ -457,7 +539,47 @@ private struct LocalAITranscriptionStatusView: View {
     }
   }
 
-  private var statusDetail: String {
+  @ViewBuilder
+  private var testField: some View {
+    TextField(
+      "Focus here, then hold the Local Dictation control while you speak",
+      text: $dictationSample
+    )
+    .textFieldStyle(.roundedBorder)
+    .accessibilityLabel("Dictation test field")
+  }
+
+  private func plainDetail(_ snapshot: TranscriptionSnapshot) -> String {
+    if let failure = snapshot.failure {
+      return snapshot.hasRecoverableTranscript
+        ? "\(failure.recoveryMessage) Recognized text remains available to copy."
+        : failure.recoveryMessage
+    }
+    if !snapshot.volatileText.isEmpty {
+      return snapshot.volatileText
+    }
+    if !snapshot.finalText.isEmpty {
+      return snapshot.finalText
+    }
+    switch snapshot.phase {
+    case .idle:
+      return ""
+    case .preparing:
+      return "Preparing the on-device speech model…"
+    case .listening:
+      return "Listening locally. Release the control when finished."
+    case .finalizing:
+      return "Finishing the transcript and inserting final text…"
+    case .canceling:
+      return "Canceling this transcription…"
+    case .completed:
+      return "The local transcript was inserted successfully."
+    case .failed:
+      return "Local transcription could not finish."
+    }
+  }
+
+  private func aiDetail(_ snapshot: LocalAIDictationSnapshot) -> String {
     if let failure = snapshot.failure {
       return failure.recoveryMessage
     }
@@ -470,7 +592,7 @@ private struct LocalAITranscriptionStatusView: View {
     }
     switch snapshot.phase {
     case .idle:
-      return readinessDetail
+      return ""
     case .preparing:
       return "Preparing on-device speech and the selected local model…"
     case .listening:
@@ -489,21 +611,6 @@ private struct LocalAITranscriptionStatusView: View {
       return "The locally refined transcript was inserted successfully."
     case .failed:
       return "Local AI Dictation could not finish."
-    }
-  }
-
-  private var readinessDetail: String {
-    switch model.selectedLocalAIReadiness.state {
-    case .checking:
-      "Checking the selected local provider…"
-    case .ready:
-      "Ready. The model warms while you speak."
-    case .unavailable(let detail):
-      detail
-    case .modelMissing(let name):
-      "Install \(name) in Ollama or choose another provider in Settings."
-    case .modelDigestChanged:
-      "The selected Ollama model changed. Approve it again in Settings."
     }
   }
 }
